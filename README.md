@@ -32,7 +32,13 @@ Based on the excellent [ytm-rs](https://github.com/grapedjuice/ytm-rs) by
 
 ## Get KD Music (Linux, x86_64)
 
-Download `kdmusic-<version>-all-linux-x86_64.tar.gz` from the
+**Easiest — one command:**
+```sh
+curl -fsSL https://raw.githubusercontent.com/sudu-mahaththaya/kdmusic/main/linux/install.sh | sh
+```
+This downloads the latest all-in-one pack and installs KD Music with its
+blue logo in your app menu (uninstall: `~/.local/lib/kdmusic/install.sh --uninstall`),
+or download `kdmusic-<version>-all-linux-x86_64.tar.gz` from the
 [Releases](../../releases), extract it, then either:
 
 **Install it properly (easy, recommended):**

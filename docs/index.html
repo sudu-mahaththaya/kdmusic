@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KD Music — native YouTube Music for your desktop</title>
+<meta name="description" content="KD Music is a fast native YouTube Music desktop app in Rust, with Listen Together rooms, chat and King & Queen roles. Easy one-command install.">
+<style>
+  :root {
+    --blue: #2563eb; --blue2: #38bdf8; --pink: #ff5c8a;
+    --bg: #0b1220; --card: #121c33; --text: #eef2ff; --dim: #a8b3cf;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); line-height: 1.6; }
+  a { color: var(--blue2); }
+  .hero { text-align: center; padding: 64px 20px 48px; background: linear-gradient(160deg, #1d4ed8 0%, #2563eb 45%, #0ea5e9 100%); }
+  .hero img { width: 120px; height: 120px; border-radius: 26px; box-shadow: 0 18px 40px rgba(0,0,0,.35); }
+  .hero h1 { font-size: 3rem; margin: 18px 0 6px; letter-spacing: .5px; }
+  .hero p.tag { font-size: 1.22rem; color: #dbeafe; max-width: 640px; margin: 0 auto 26px; }
+  .buttons a { display: inline-block; margin: 6px; padding: 13px 26px; border-radius: 999px; font-weight: 700; text-decoration: none; }
+  .btn-primary { background: #fff; color: #1d4ed8; }
+  .btn-ghost { border: 2px solid rgba(255,255,255,.7); color: #fff; }
+  .wrap { max-width: 980px; margin: 0 auto; padding: 36px 20px; }
+  h2 { font-size: 1.7rem; margin: 34px 0 14px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+  .card { background: var(--card); border: 1px solid #1e2b4d; border-radius: 16px; padding: 20px; }
+  .card .icon { font-size: 1.7rem; }
+  .card h3 { margin: 8px 0 6px; }
+  .card p { color: var(--dim); margin: 0; }
+  .queen { color: var(--pink); font-weight: 700; }
+  pre { background: #0a1020; border: 1px solid #1e2b4d; border-radius: 12px; padding: 16px; overflow-x: auto; font-size: .95rem; }
+  code { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; }
+  ol.steps li { margin: 8px 0; color: var(--dim); }
+  ol.steps b { color: var(--text); }
+  footer { text-align: center; color: var(--dim); padding: 36px 20px 48px; font-size: .95rem; }
+  footer .logo-name { color: var(--text); font-weight: 700; }
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <img src="kdmusic.png" alt="KD Music logo">
+  <h1>KD Music</h1>
+  <p class="tag">A native, fast YouTube Music desktop app in Rust — with
+  Listen Together rooms, chat, and just two lovely roles: the King 👑 and his Queen 💗.</p>
+  <div class="buttons">
+    <a class="btn-primary" href="https://github.com/sudu-mahaththaya/kdmusic/releases">Download KD Music</a>
+    <a class="btn-ghost" href="https://github.com/sudu-mahaththaya/kdmusic">View on GitHub</a>
+  </div>
+</header>
+
+<main class="wrap">
+  <h2>Why KD Music?</h2>
+  <div class="grid">
+    <div class="card">
+      <div class="icon">🦀</div>
+      <h3>Native &amp; fast</h3>
+      <p>Written in Rust with egui — no browser, no Electron. Your library,
+      playlists and themes, opening instantly.</p>
+    </div>
+    <div class="card">
+      <div class="icon">🎧</div>
+      <h3>Listen together</h3>
+      <p>Host a Jam, share the 6-letter code, and up to 16 people hear the
+      same song at the same moment.</p>
+    </div>
+    <div class="card">
+      <div class="icon">💬</div>
+      <h3>Room chat</h3>
+      <p>Talk while you listen — the relay stamps every line, and late
+      joiners still see the last 50 messages.</p>
+    </div>
+    <div class="card">
+      <div class="icon">👑💗</div>
+      <h3>King &amp; Queen</h3>
+      <p>Just two roles. The host is the King; with one tap he crowns his
+      <span class="queen">Queen</span> — a pink heart badge in the list and in chat.</p>
+    </div>
+    <div class="card">
+      <div class="icon">🖥️</div>
+      <h3>Fully Rust relay</h3>
+      <p>The pack includes its own Jam relay (<code>kdmusic-jam</code>) — no
+      cloud account needed to listen together at home.</p>
+    </div>
+    <div class="card">
+      <div class="icon">📦</div>
+      <h3>Easy install</h3>
+      <p>One command below, and KD Music (blue logo included) lands in your
+      app menu. Uninstall any time, just as easily.</p>
+    </div>
+  </div>
+
+  <h2>Easy install — one command</h2>
+  <pre><code>curl -fsSL https://raw.githubusercontent.com/sudu-mahaththaya/kdmusic/main/linux/install.sh | sh</code></pre>
+  <p style="color:var(--dim)">Linux (x86_64). It downloads the latest all-in-one pack
+  (app + relay), installs missing libraries with your package manager, and adds
+  KD Music to your app menu. Prefer files? Grab the pack from
+  <a href="https://github.com/sudu-mahaththaya/kdmusic/releases">Releases</a>,
+  extract it, and run <code>./install.sh</code> — or <code>./start.sh</code> to run without installing.</p>
+
+  <h2>Listen together with someone special</h2>
+  <ol class="steps">
+    <li><b>Same Wi-Fi:</b> on one PC run <code>./kdmusic-jam --addr 0.0.0.0:8787</code> and keep it open.</li>
+    <li><b>Other PC:</b> start KD Music with <code>YTM_JAM_SERVER=ws://192.168.1.5:8787 kdmusic</code> (use your PC's address from <code>hostname -I</code>).</li>
+    <li><b>Host a room</b> in KD Music, share the 6-letter code — she joins, you chat, and tap <span class="queen">Queen</span> on her name. 👑💗</li>
+  </ol>
+
+  <h2>Build it yourself</h2>
+  <pre><code>git clone https://github.com/sudu-mahaththaya/kdmusic.git
+cd kdmusic
+cargo build --release --locked
+cargo test --locked</code></pre>
+</main>
+
+<footer>
+  <p><span class="logo-name">KD Music</span> — created and maintained by <b>Sudu Mahaththaya</b>.</p>
+  <p>Based on <a href="https://github.com/grapedjuice/ytm-rs">ytm-rs</a> by grapedjuice and the ytm-rs contributors.
+  Licensed under <a href="https://github.com/sudu-mahaththaya/kdmusic/blob/main/LICENSE">GPL-3.0</a>.</p>
+</footer>
+
+</body>
+</html>
