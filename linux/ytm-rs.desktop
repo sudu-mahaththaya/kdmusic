@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=YT Music
+Name=KD Music
 GenericName=Music Player
-Comment=Native YouTube Music client
+Comment=KD Music — native YouTube Music client
 Exec=ytm-rs %u
 Icon=ytm-rs
 Terminal=false

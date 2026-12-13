@@ -10,7 +10,9 @@ use std::path::PathBuf;
 use super::App;
 
 /// What a settings file says it is.
-const APP: &str = "ytm-rs settings";
+const APP: &str = "kdmusic settings";
+/// The tag exported files carried before the KD Music rename; still importable.
+const LEGACY_APP: &str = "ytm-rs settings";
 const VERSION: u32 = 1;
 /// No file of preferences comes close; a bigger one isn't read.
 pub const MAX_BYTES: u64 = 1 << 20;
@@ -139,7 +141,7 @@ impl App {
     pub(super) fn pick_settings_export(&self, ctx: &egui::Context) {
         let (slot, ctx) = (self.settings_file.clone(), ctx.clone());
         std::thread::spawn(move || {
-            let dialog = rfd::FileDialog::new().set_title(crate::tr!("settings-export-settings-title")).set_file_name("ytm-rs settings.json").add_filter("JSON", &["json"]);
+            let dialog = rfd::FileDialog::new().set_title(crate::tr!("settings-export-settings-title")).set_file_name("kdmusic settings.json").add_filter("JSON", &["json"]);
             if let Some(path) = super::picking(|| dialog.save_file()) {
                 *slot.lock().unwrap() = Some(Picked::Export(path));
                 ctx.request_repaint();
@@ -198,7 +200,7 @@ impl App {
 /// have saved fails the whole file.
 pub fn parse(text: &str) -> Result<BTreeMap<String, String>, Bad> {
     let file: File = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|_| Bad::NotSettings)?;
-    if file.app != APP {
+    if file.app != APP && file.app != LEGACY_APP {
         return Err(Bad::NotSettings);
     }
     if file.version > VERSION {

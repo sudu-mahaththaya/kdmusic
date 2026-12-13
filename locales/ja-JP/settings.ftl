@@ -165,7 +165,7 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = 速度とエフェクト
-settings-playback-speed-desc = 曲を速くまたは遅く、別のキーで、またはリバーブ付きで再生します。プレーヤーバーのボタンからも操作できます。歌詞は同期したままです。ytm-rs を起動するたびに通常に戻ります。
+settings-playback-speed-desc = 曲を速くまたは遅く、別のキーで、またはリバーブ付きで再生します。プレーヤーバーのボタンからも操作できます。歌詞は同期したままです。KD Music を起動するたびに通常に戻ります。
 settings-speed = 速度
 settings-keep-pitch = 音程を保つ
 settings-keep-pitch-desc = 高くも低くもならずに速く、または遅くします。オフだとレコードのように速さと一緒に音程が変わります。
@@ -348,12 +348,12 @@ settings-app-icon-warp = ワープ
 settings-stream-deck = Stream Deck
 settings-stream-deck-desc = この PC の Stream Deck プラグインから再生を操作できるようにします。
 settings-lastfm-connected = 再生履歴を { $name } のプロフィールに Scrobble しています。
-settings-lastfm-allow = ブラウザーで開いた Last.fm のページで ytm-rs を許可してください。
+settings-lastfm-allow = ブラウザーで開いた Last.fm のページで KD Music を許可してください。
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = Last.fm の承認が時間内に完了しませんでした
 settings-lastfm-desc = 再生履歴を Last.fm のプロフィールに Scrobble します。
-# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-settings-lastfm-unavailable = この ytm-rs のビルドでは Last.fm を利用できません。
+# When this copy of KD Music was built without a Last.fm API key, as builds from source are.
+settings-lastfm-unavailable = この KD Music のビルドでは Last.fm を利用できません。
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
 settings-lastfm-signed-out = Last.fm からサインアウトされました。スクロブルを続けるには、設定でもう一度接続してください。
 settings-disconnect = 接続を解除
@@ -417,7 +417,7 @@ settings-song-notifications-unavailable = インストール版が必要です�
 settings-song-notifications = 曲の通知
 settings-close-to-tray-restart-desc = Wayland では再起動後に通知領域への格納と復帰が使えます。それまでは × で最小化します。
 settings-title-bar = タイトルバー
-settings-title-bar-desc = タイトルバーとボタンの描画元を選びます。「自動」では、GNOME の Wayland セッションなど、デスクトップが描画しない場合に ytm-rs のバーを使います。
+settings-title-bar-desc = タイトルバーとボタンの描画元を選びます。「自動」では、GNOME の Wayland セッションなど、デスクトップが描画しない場合に KD Music のバーを使います。
 settings-title-bar-restart-desc = タイトルバーは次回の起動時に変わります。
 settings-collapse-sidebar = サイドバーを折りたたむ
 settings-collapse-sidebar-desc = 狭いウィンドウ向けにサイドバーをアイコンだけにします。上部のメニュー ボタンでも切り替えられます。
@@ -472,11 +472,11 @@ settings-proxy = プロキシ
 settings-proxy-use-system = Windows の設定を使う
 settings-proxy-use-system-system = システムの設定を使う
 settings-proxy-off = プロキシなし
-settings-proxy-desc = 曲、歌詞、ログイン、一緒に聴く機能など、ytm-rs の通信をすべてプロキシ経由にします。
+settings-proxy-desc = 曲、歌詞、ログイン、一緒に聴く機能など、KD Music の通信をすべてプロキシ経由にします。
 settings-proxy-windows-uses = Windows は { $proxy } を使うように設定されています。
-settings-proxy-windows-none = Windows にプロキシが設定されていないため、ytm-rs は直接接続します。
+settings-proxy-windows-none = Windows にプロキシが設定されていないため、KD Music は直接接続します。
 settings-proxy-environment-sets = 環境変数で { $proxy } が設定されています。
-settings-proxy-environment-none = HTTPS_PROXY と ALL_PROXY が未設定なので、ytm-rs は直接接続します。
+settings-proxy-environment-none = HTTPS_PROXY と ALL_PROXY が未設定なので、KD Music は直接接続します。
 settings-windows-proxy = Windows のプロキシ
 settings-system-proxy = システムのプロキシ
 settings-proxy-address = プロキシ アドレス
@@ -553,7 +553,7 @@ settings-updates-dev-build = アップデートはインストール版とポー
 settings-checking-for-updates = アップデートを確認中…
 settings-up-to-date = 最新バージョン（{ $version }）を使用しています。
 settings-update-downloading = { $version } をダウンロード中… { $percent }%
-settings-update-ready = バージョン { $version } の準備ができました。ytm-rs を終了するとインストールされます。
+settings-update-ready = バージョン { $version } の準備ができました。KD Music を終了するとインストールされます。
 settings-update-available = バージョン { $version } が公開されました。{ $step }
 settings-update-failed = アップデートを確認できませんでした：{ $error }
 settings-update-rate-limited = GitHubがこのネットワークからのアップデート確認を制限しています。{ $minutes } 分後にもう一度試してください。
@@ -569,7 +569,7 @@ settings-restart-to-update = 再起動してアップデート
 settings-download = ダウンロード
 settings-check-now = 今すぐ確認
 settings-another-copy = 別のインストール
-settings-another-copy-desc = ytm-rs は { $kind } からもインストールされています。削除コマンド：{ $cmd }
+settings-another-copy-desc = KD Music は { $kind } からもインストールされています。削除コマンド：{ $cmd }
 # { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
 settings-another-copy-deb = .deb パッケージ
 settings-another-copy-arch = Arch パッケージ
@@ -584,7 +584,7 @@ settings-copy = コピー
 settings-copy-version-tip = ダブルクリックでバージョンをコピー
 settings-version-copied = バージョンをコピーしました
 settings-log-files = ログファイル
-settings-log-files-desc = バグ報告に添付するための、今回の ytm-rs.log と前回の ytm-rs.prev.log。
+settings-log-files-desc = バグ報告に添付するための、今回の KD Music.log と前回の KD Music.prev.log。
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB、QQ、KuGou、Better Lyrics TTML
 settings-about-themes-credit = Better Lyrics のテーマ ストアから移植。各カードに作者を記載しています。
 settings-background = 背景

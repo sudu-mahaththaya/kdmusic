@@ -90,7 +90,9 @@ mod imp {
     use windows::core::{HSTRING, PCWSTR};
 
     const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-    const NAME: &str = "ytm-rs";
+    const NAME: &str = "KD Music";
+    /// The Run value under the old name; removed so login does not start the app twice.
+    const LEGACY_NAME: &str = "ytm-rs";
 
     pub fn set(on: bool, exe: &Path) -> anyhow::Result<()> {
         let (key, name) = (HSTRING::from(KEY), HSTRING::from(NAME));
@@ -100,10 +102,12 @@ mod imp {
             if res.is_err() && res != ERROR_FILE_NOT_FOUND {
                 res.ok()?;
             }
+            let _ = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, &key, &HSTRING::from(LEGACY_NAME)) };
             return Ok(());
         }
         let data: Vec<u16> = super::command_line(exe).encode_wide().chain(Some(0)).collect();
         unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, &key, PCWSTR(name.as_ptr()), REG_SZ.0, Some(data.as_ptr().cast()), (data.len() * 2) as u32) }.ok()?;
+        let _ = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, &key, &HSTRING::from(LEGACY_NAME)) };
         Ok(())
     }
 }
@@ -118,7 +122,10 @@ mod imp {
             .filter(|p| p.is_absolute())
             .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
             .ok_or_else(|| anyhow::anyhow!("no home folder"))?;
-        super::write_or_remove(&config.join("autostart").join("ytm-rs.desktop"), on.then(|| super::desktop_entry(exe)))
+        let dir = config.join("autostart");
+        // The entry written under the old name: drop it, or login would start it twice.
+        let _ = std::fs::remove_file(dir.join("ytm-rs.desktop"));
+        super::write_or_remove(&dir.join("kdmusic.desktop"), on.then(|| super::desktop_entry(exe)))
     }
 }
 
@@ -128,7 +135,7 @@ mod imp {
 
     pub fn set(on: bool, exe: &Path) -> anyhow::Result<()> {
         let home = std::env::var_os("HOME").map(PathBuf::from).ok_or_else(|| anyhow::anyhow!("no home folder"))?;
-        let file = home.join("Library/LaunchAgents/io.github.grapedjuice.ytm-rs.plist");
+        let file = home.join("Library/LaunchAgents/com.kdmusic.kdmusic.plist");
         let args = match crate::update::bundle_of(exe) {
             // Unmoved out of quarantine, it runs from a random copy that's gone next time.
             Some(app) if on && app.to_string_lossy().contains("/AppTranslocation/") => {
@@ -138,6 +145,8 @@ mod imp {
             Some(app) => vec!["/usr/bin/open".into(), "-g".into(), "-a".into(), app.display().to_string(), "--args".into(), super::FLAG.into()],
             None => vec![exe.display().to_string(), super::FLAG.into()],
         };
+        // The launch agent under the old name: drop it, or login would start it twice.
+        let _ = std::fs::remove_file(home.join("Library/LaunchAgents/io.github.grapedjuice.ytm-rs.plist"));
         super::write_or_remove(&file, on.then(|| super::launch_agent(&args)))
     }
 }
@@ -195,7 +204,7 @@ fn desktop_entry(exe: &Path) -> String {
         quoted.push(c);
     }
     let quoted = quoted.replace('\\', "\\\\");
-    format!("[Desktop Entry]\nType=Application\nName=YT Music\nIcon=ytm-rs\nExec=\"{quoted}\" {FLAG}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n")
+    format!("[Desktop Entry]\nType=Application\nName=KD Music\nIcon=kdmusic\nExec=\"{quoted}\" {FLAG}\nTerminal=false\nX-GNOME-Autostart-enabled=true\n")
 }
 
 /// The launch agent: run at sign-in, once.
@@ -209,7 +218,7 @@ fn launch_agent(args: &[String]) -> String {
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
          <plist version=\"1.0\">\n<dict>\n\
-         \t<key>Label</key>\n\t<string>io.github.grapedjuice.ytm-rs</string>\n\
+         \t<key>Label</key>\n\t<string>com.kdmusic.kdmusic</string>\n\
          \t<key>ProgramArguments</key>\n\t<array>\n{args}\t</array>\n\
          \t<key>RunAtLoad</key>\n\t<true/>\n\
          </dict>\n</plist>\n"
@@ -251,7 +260,7 @@ mod tests {
     #[test]
     fn an_entry_is_written_and_removed() {
         let dir = std::env::temp_dir().join(format!("ytm-autostart-{}", std::process::id()));
-        let file = dir.join("autostart/ytm-rs.desktop");
+        let file = dir.join("autostart/kdmusic.desktop");
         write_or_remove(&file, Some("x".into())).unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "x");
         write_or_remove(&file, None).unwrap();

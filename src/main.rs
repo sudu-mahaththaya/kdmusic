@@ -204,7 +204,7 @@ fn main() -> eframe::Result {
     // `swap_buffers` an hour in) isn't one at start-up and shouldn't switch renderers.
     let started = std::cell::Cell::new(false);
     let run = eframe::run_native(
-        "ytm-rs",
+        "KD Music",
         options,
         Box::new(|cc| {
             started.set(true);
