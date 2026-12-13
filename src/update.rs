@@ -332,7 +332,14 @@ fn asset_name(version: &str) -> String {
     } else {
         (if cfg!(target_arch = "aarch64") { "-arm64" } else { "" }.to_owned(), "exe")
     };
-    if portable { format!("ytm-rs-portable-{version}{suffix}.zip") } else { format!("ytm-rs-setup-{version}{suffix}.{setup}") }
+    if portable {
+        format!("ytm-rs-portable-{version}{suffix}.zip")
+    } else if cfg!(target_os = "windows") {
+        // KD Music's Windows installer; macOS keeps the original dmg names.
+        format!("kdmusic-setup-{version}{suffix}.exe")
+    } else {
+        format!("ytm-rs-setup-{version}{suffix}.{setup}")
+    }
 }
 
 /// The portable build's folder: the download ships a `portable.txt` beside the exe

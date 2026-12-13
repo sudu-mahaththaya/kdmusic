@@ -181,7 +181,7 @@ jobs:
         uses: actions/upload-artifact@v5
         with:
           name: unsigned-installer-${{ matrix.name }}
-          path: installer\Output\ytm-rs-setup-${{ env.VERSION }}${{ matrix.suffix }}.exe
+          path: installer\Output\kdmusic-setup-${{ env.VERSION }}${{ matrix.suffix }}.exe
           if-no-files-found: error
           retention-days: 1
           overwrite: true
@@ -204,7 +204,7 @@ jobs:
         if: env.SIGN == 'true'
         run: |
           $dir = "${{ runner.temp }}\signed-installer"
-          $name = "ytm-rs-setup-$env:VERSION${{ matrix.suffix }}.exe"
+          $name = "kdmusic-setup-$env:VERSION${{ matrix.suffix }}.exe"
           $zip = Get-ChildItem $dir -Filter *.zip -ErrorAction SilentlyContinue | Select-Object -First 1
           if ($zip) { Expand-Archive $zip.FullName -DestinationPath $dir -Force }
           $exe = Get-ChildItem $dir -Recurse -Filter $name | Select-Object -First 1
@@ -225,7 +225,7 @@ jobs:
         with:
           name: windows-${{ matrix.name }}
           path: |
-            installer/Output/ytm-rs-setup-${{ env.VERSION }}${{ matrix.suffix }}.exe
+            installer/Output/kdmusic-setup-${{ env.VERSION }}${{ matrix.suffix }}.exe
             installer/Output/ytm-rs-portable-${{ env.VERSION }}${{ matrix.suffix }}.zip
           if-no-files-found: error
 
