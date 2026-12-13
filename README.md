@@ -64,13 +64,18 @@ with `~/.local/lib/kdmusic/install.sh --uninstall`.
 ```sh
 ./start.sh
 ```
-Starts the included Jam relay by itself, opens KD Music already connected to
-it, and stops the relay when you close the app. Nothing to configure.
+Opens KD Music connected to the public KD Music relay by default — rooms and
+chat work with friends anywhere, nothing to configure. (To use the included
+relay on this PC instead: `YTM_JAM_SERVER=ws://127.0.0.1:8787 ./start.sh`.)
 
 ## Listen together with friends
 
-On the same Wi-Fi: on one PC run `./kdmusic-jam --addr 0.0.0.0:8787` and keep
-it open. On the other PC start KD Music pointing at that PC
+By default both apps talk to the public KD Music relay, so hosting/joining
+just works — share the code and tap **Queen** on your special person. 💗
+
+To use your own relay instead — on the same Wi-Fi: on one PC run
+`./kdmusic-jam --addr 0.0.0.0:8787` and keep it open. On the other PC start
+KD Music pointing at that PC
 (`hostname -I` shows its address):
 ```sh
 YTM_JAM_SERVER=ws://192.168.1.5:8787 kdmusic

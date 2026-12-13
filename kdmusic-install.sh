@@ -50,6 +50,7 @@ for f in kdmusic kdmusic-jam; do
     chmod 755 "$lib/$f.new"
     mv -f "$lib/$f.new" "$lib/$f"
 done
+echo "Installed by install.sh. This file lets KD Music update itself." > "$lib/install.txt"
 cp "$here/start.sh" "$lib/start.sh"
 chmod 755 "$lib/start.sh"
 cp "$here/install.sh" "$lib/install.sh"

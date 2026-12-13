@@ -60,9 +60,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use sha2::{Digest, Sha256};
 
-const ALL_RELEASES: &str = "https://api.github.com/repos/grapedjuice/ytm-rs/releases";
-const BY_TAG: &str = "https://api.github.com/repos/grapedjuice/ytm-rs/releases/tags/v";
-pub const RELEASES: &str = "https://github.com/grapedjuice/ytm-rs/releases";
+const ALL_RELEASES: &str = "https://api.github.com/repos/sudu-mahaththaya/kdmusic/releases";
+const BY_TAG: &str = "https://api.github.com/repos/sudu-mahaththaya/kdmusic/releases/tags/v";
+pub const RELEASES: &str = "https://github.com/sudu-mahaththaya/kdmusic/releases";
 
 /// The first argument of the staged helper (see [`apply_main`]).
 const APPLY_FLAG: &str = "--apply-update";
@@ -267,7 +267,7 @@ pub fn other_copy() -> Option<(&'static str, &'static str)> {
     }
     let home = std::env::var_os("HOME").map(PathBuf::from)?;
     if packaged() {
-        home.join(".local/lib/ytm-rs/install.txt").exists().then_some(("install.sh", "~/.local/lib/ytm-rs/install.sh --uninstall"))
+        home.join(".local/lib/kdmusic/install.txt").exists().then_some(("install.sh", "~/.local/lib/kdmusic/install.sh --uninstall"))
     } else if !installed() {
         None
     } else if Path::new("/usr/lib/ytm-rs/deb.txt").exists() {
@@ -323,8 +323,8 @@ fn asset_name(version: &str) -> String {
         return format!("ytm-rs_{}_{arch}.deb", deb_version(version));
     }
     if cfg!(target_os = "linux") {
-        let kind = if portable { "portable-" } else { "" };
-        return format!("ytm-rs-{kind}{version}-linux-{arch}.tar.gz");
+        // KD Music ships one all-in-one pack per architecture (app + Jam relay).
+        return format!("kdmusic-{version}-all-linux-{arch}.tar.gz");
     }
     // ARM64 Windows builds have their own assets; x64 keeps the original names.
     let (suffix, setup) = if cfg!(target_os = "macos") {
@@ -1009,7 +1009,7 @@ fn unzip_exe(zip: &Path, dir: &Path) -> anyhow::Result<PathBuf> {
     #[cfg(not(windows))]
     let exe = std::fs::read_dir(dir)?
         .flatten()
-        .flat_map(|e| [e.path().join("ytm-rs"), e.path().join("ytm-rs.app/Contents/MacOS/ytm-rs")])
+        .flat_map(|e| [e.path().join("kdmusic"), e.path().join("ytm-rs"), e.path().join("ytm-rs.app/Contents/MacOS/ytm-rs")])
         .find(|p| p.is_file())
         .unwrap_or_else(|| dir.join("ytm-rs"));
     anyhow::ensure!(status.success() && exe.exists(), "couldn't unpack {}", zip.display());
