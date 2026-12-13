@@ -1,0 +1,91 @@
+<p align="center">
+  <img src="assets/kdmusic.png" width="112" height="112" alt="KD Music logo">
+</p>
+
+# KD Music
+
+A native, fast YouTube Music desktop client in Rust — no browser, no Electron.
+KD Music adds **room chat** and the lovely **King & Queen** roles to Listen
+Together (Jam), ships a **fully-Rust Jam relay**, and comes as one easy
+all-in-one pack that sets everything up by itself.
+
+Based on the excellent [ytm-rs](https://github.com/grapedjuice/ytm-rs) by
+**grapedjuice** and its contributors (see [Credits](#credits)).
+
+## Features
+
+- **Native desktop app** — home, search, library, playlists, uploads,
+  downloads, themes, animated backgrounds, Discord presence, scrobbling.
+- **Listen together (Jam)** — host a room, share the 6-letter code, and up to
+  16 people hear the same song at the same moment. The host controls guests
+  adding songs and playback.
+- **Room chat** — talk while you listen. The relay stamps who said what and
+  when, keeps the last 50 lines for late joiners, and unread lines count up
+  in the sidebar while you're on another page.
+- **Just two roles** — the host is the **King** 👑. With one tap in the
+  People list he can crown one special person as his **Queen** 💗 — a pink
+  heart badge in the People list and in chat.
+- **Fully Rust, easy to share** — the all-in-one pack below includes the app
+  *and* its Jam relay (`kdmusic-jam`). No server account needed for music;
+  for rooms with friends, run the included relay on a PC or small server and
+  both apps point at it.
+
+## Get KD Music (Linux, x86_64)
+
+Download `kdmusic-<version>-all-linux-x86_64.tar.gz` from the
+[Releases](../../releases), extract it, then either:
+
+**Install it properly (easy, recommended):**
+```sh
+./install.sh
+```
+This puts KD Music in `~/.local/lib/kdmusic`, adds a `kdmusic` command and a
+**KD Music** entry with the blue logo in your app menu. Remove it any time
+with `~/.local/lib/kdmusic/install.sh --uninstall`.
+
+**Or just run it (portable):**
+```sh
+./start.sh
+```
+Starts the included Jam relay by itself, opens KD Music already connected to
+it, and stops the relay when you close the app. Nothing to configure.
+
+## Listen together with friends
+
+On the same Wi-Fi: on one PC run `./kdmusic-jam --addr 0.0.0.0:8787` and keep
+it open. On the other PC start KD Music pointing at that PC
+(`hostname -I` shows its address):
+```sh
+YTM_JAM_SERVER=ws://192.168.1.5:8787 kdmusic
+```
+Then host a room, share the code, and tap **Queen** on your special person in
+the People list. 💗 The same works across the internet with the relay on any
+always-on server both apps can reach.
+
+## Build from source
+
+See the upstream [Building from source](https://github.com/grapedjuice/ytm-rs#building-from-source)
+notes for the system libraries each platform needs, then:
+```sh
+cargo build --release --locked     # the app
+cargo test --locked                # full test suite
+cargo clippy --locked --all-targets -- -D warnings
+./build-all.sh                     # the finished all-in-one pack (app + relay)
+```
+
+## Credits
+
+- **KD Music** — created and maintained by **Sudu Mahaththaya**.
+- **Original app** — based on [ytm-rs](https://github.com/grapedjuice/ytm-rs),
+  created by **grapedjuice**, with thanks to all the ytm-rs contributors for
+  the code this stands on.
+- Upstream acknowledgements carry over: [egui](https://github.com/emilk/egui)
+  for the interface, rodio and Symphonia for audio, YouTube Music's own web
+  API for browsing and library, theme presets adapted from Better Lyrics,
+  fingerprinting code from SongRec, and the Inter / DM Sans / Lucide
+  fonts and icons.
+
+## License
+
+KD Music is licensed under [GPL-3.0](LICENSE), the same license as the
+original ytm-rs code it is based on.
