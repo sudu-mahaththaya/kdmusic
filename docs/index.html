@@ -93,10 +93,16 @@
   <h2>Easy install — one command</h2>
   <pre><code>curl -fsSL https://raw.githubusercontent.com/sudu-mahaththaya/kdmusic/main/linux/install.sh | sh</code></pre>
   <p style="color:var(--dim)">Linux (x86_64). It downloads the latest all-in-one pack
-  (app + relay), installs missing libraries with your package manager, and adds
-  KD Music to your app menu. Prefer files? Grab the pack from
-  <a href="https://github.com/sudu-mahaththaya/kdmusic/releases">Releases</a>,
-  extract it, and run <code>./install.sh</code> — or <code>./start.sh</code> to run without installing.</p>
+  (app + relay) from <a href="https://github.com/sudu-mahaththaya/kdmusic/releases">Releases</a>
+  and installs KD Music for your user:</p>
+  <ul style="color:var(--dim)">
+    <li>app + Jam relay in <code>~/.local/lib/kdmusic</code>, with <code>kdmusic</code> and <code>kdmusic-jam</code> commands;</li>
+    <li>a <b>KD Music</b> menu entry with the blue logo — its own separate app (sign-ins shared with ytm-rs if you have it);</li>
+    <li>missing system libraries installed automatically (asks for your password);</li>
+    <li>uninstall any time: <code>~/.local/lib/kdmusic/install.sh --uninstall</code>.</li>
+  </ul>
+  <p style="color:var(--dim)">Prefer files? Download the pack, extract it, and run
+  <code>./install.sh</code> — or <code>./start.sh</code> to run portably with nothing installed.</p>
 
   <h2>Listen together with someone special</h2>
   <ol class="steps">

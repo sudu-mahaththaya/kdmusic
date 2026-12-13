@@ -12,6 +12,9 @@ all-in-one pack that sets everything up by itself.
 Based on the excellent [ytm-rs](https://github.com/grapedjuice/ytm-rs) by
 **grapedjuice** and its contributors (see [Credits](#credits)).
 
+**Website:** https://sudu-mahaththaya.github.io/kdmusic/ ·
+**Download:** [GitHub Releases](https://github.com/sudu-mahaththaya/kdmusic/releases)
+
 ## Features
 
 - **Native desktop app** — home, search, library, playlists, uploads,
@@ -36,9 +39,17 @@ Based on the excellent [ytm-rs](https://github.com/grapedjuice/ytm-rs) by
 ```sh
 curl -fsSL https://raw.githubusercontent.com/sudu-mahaththaya/kdmusic/main/linux/install.sh | sh
 ```
-This downloads the latest all-in-one pack and installs KD Music with its
-blue logo in your app menu (uninstall: `~/.local/lib/kdmusic/install.sh --uninstall`),
-or download `kdmusic-<version>-all-linux-x86_64.tar.gz` from the
+This downloads the latest all-in-one pack (app + Jam relay) from GitHub
+Releases and installs it for your user:
+
+- app and relay in `~/.local/lib/kdmusic`, with `kdmusic` and `kdmusic-jam` commands;
+- a **KD Music** entry with the blue logo in your app menu — it opens as its
+  own separate app, beside any ytm-rs install (your sign-ins/profile are shared);
+- any missing system libraries installed automatically with your package
+  manager (the step asks for your password);
+- remove it any time with `~/.local/lib/kdmusic/install.sh --uninstall`.
+
+Or download `kdmusic-<version>-all-linux-x86_64.tar.gz` from the
 [Releases](../../releases), extract it, then either:
 
 **Install it properly (easy, recommended):**
