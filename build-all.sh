@@ -4,7 +4,7 @@
 # containing:
 #   kdmusic          the app (opens as its own app, blue logo)
 #   kdmusic-jam      the Listen together (Jam) relay, fully Rust
-#   start.sh         portable launcher: starts the relay, opens the app
+#   start.sh         portable launcher (public relay by default)
 #   install.sh       easy installer like ytm-rs's (menu entry + icon)
 #   kdmusic.png      the blue KD Music logo
 #   KD-MUSIC.txt     usage notes, README.md, LICENSE
@@ -27,7 +27,44 @@ cp jam-server/target/release/ytm-jam-server "$dir/kdmusic-jam"
 cp kdmusic-start.sh "$dir/start.sh"
 cp kdmusic-install.sh "$dir/install.sh"
 cp assets/kdmusic.png assets/kdmusic-256.png "$dir/"
-cp README.md LICENSE "$dir/"
+cp LICENSE "$dir/"
+
+# The pack's README is KD Music's own (the repo README.md is upstream's).
+cat > "$dir/README.md" <<'EOF'
+# KD Music
+
+![KD Music logo](kdmusic.png)
+
+A native, fast YouTube Music desktop client in Rust — no browser, no
+Electron. KD Music adds room chat and the King & Queen roles to Listen
+Together (Jam), and ships as one easy all-in-one pack.
+
+## Install on your device
+
+Full guide with pictures: https://sudu-mahaththaya.github.io/kdmusic/site/#install
+
+- **Linux** (this pack): `./install.sh` for a proper install, or
+  `./start.sh` to just run it. Rooms and chat use the public KD Music
+  relay by default. See KD-MUSIC.txt.
+- **Windows**: download `kdmusic-setup-<version>.exe` from
+  https://github.com/sudu-mahaththaya/kdmusic/releases and run it
+  (More info -> Run anyway if SmartScreen warns). Portable zip there too.
+- **macOS**: download the `kdmusic-setup-<version>-macos-<chip>.dmg`
+  from Releases, drag KD Music to Applications, and right-click -> Open
+  the first time (the app is not notarized yet).
+
+## Listen together
+
+Host a room, share the 6-letter code (or the copy-link), and friends
+join from their KD Music — anywhere. Chat is built in. The host is the
+King; he can crown one special person as his Queen from the People list.
+
+## Credits
+
+Based on [ytm-rs](https://github.com/grapedjuice/ytm-rs) by grapedjuice
+and its contributors. Created and maintained by Sudu Mahaththaya.
+Licensed under GPL-3.0 — see LICENSE.
+EOF
 chmod +x "$dir/kdmusic" "$dir/kdmusic-jam" "$dir/start.sh" "$dir/install.sh"
 
 cat > "$dir/KD-MUSIC.txt" <<'EOF'

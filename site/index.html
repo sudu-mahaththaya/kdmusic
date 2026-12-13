@@ -89,24 +89,51 @@
     <div class="card">
       <div class="icon">📦</div>
       <h3>Easy install</h3>
-      <p>One command below, and KD Music (blue logo included) lands in your
-      app menu. Uninstall any time, just as easily.</p>
+      <p>A short guide below for every device, and KD Music (blue logo
+      included) lands in your app menu. Uninstall any time, just as easily.</p>
     </div>
   </div>
 
-  <h2>Easy install — one command</h2>
+  <h2 id="install">Install KD Music on your device</h2>
+  <p style="color:var(--dim)">Pick your device — every way installs the same KD Music (blue logo),
+  with Listen Together rooms and chat included. Newest downloads:
+  <a href="https://github.com/sudu-mahaththaya/kdmusic/releases">GitHub Releases</a>.</p>
+
+  <h3>🪟 Windows</h3>
+  <ol class="steps">
+    <li><b>Download</b> <code>kdmusic-setup-&lt;version&gt;.exe</code> from Releases
+    (choose <code>-arm64</code> only for ARM Windows; most PCs use the plain one).</li>
+    <li><b>Run it</b> and click through Install. If Windows shows a blue SmartScreen
+    popup — the app is not code-signed yet — click <b>More info → Run anyway</b>.</li>
+    <li><b>Open KD Music</b> from the Start menu or desktop shortcut. It updates itself now and then.</li>
+  </ol>
+  <p style="color:var(--dim)">No installer handy? The portable zip on the same page works too:
+  unzip it anywhere and run <code>ytm-rs.exe</code> inside (yes, that file is KD Music) — it also self-updates.
+  Uninstall any time in Settings → Apps → KD Music.</p>
+
+  <h3>🐧 Linux</h3>
+  <p style="color:var(--dim)">Easiest — one command in a terminal (x86_64):</p>
   <pre><code>curl -fsSL https://raw.githubusercontent.com/sudu-mahaththaya/kdmusic/main/linux/install.sh | sh</code></pre>
-  <p style="color:var(--dim)">Linux (x86_64). It downloads the latest all-in-one pack
-  (app + relay) from <a href="https://github.com/sudu-mahaththaya/kdmusic/releases">Releases</a>
-  and installs KD Music for your user:</p>
   <ul style="color:var(--dim)">
     <li>app + Jam relay in <code>~/.local/lib/kdmusic</code>, with <code>kdmusic</code> and <code>kdmusic-jam</code> commands;</li>
     <li>a <b>KD Music</b> menu entry with the blue logo — its own separate app (your sign-ins carry over);</li>
     <li>missing system libraries installed automatically (asks for your password);</li>
     <li>uninstall any time: <code>~/.local/lib/kdmusic/install.sh --uninstall</code>.</li>
   </ul>
-  <p style="color:var(--dim)">Prefer files? Download the pack, extract it, and run
-  <code>./install.sh</code> — or <code>./start.sh</code> to run portably with nothing installed.</p>
+  <p style="color:var(--dim)">Prefer files? Download the all-in-one pack from Releases, extract it, and run
+  <code>./install.sh</code> — or <code>./start.sh</code> to run portably with nothing installed.
+  .deb, .rpm and AppImage packages are on the Releases page too.</p>
+
+  <h3>🍎 macOS</h3>
+  <ol class="steps">
+    <li><b>Download</b> the disk image for your chip from Releases:
+    <code>kdmusic-setup-&lt;version&gt;-macos-aarch64.dmg</code> (Apple silicon) or
+    <code>-macos-x86_64.dmg</code> (Intel).</li>
+    <li><b>Drag KD Music to Applications</b> in the window that opens.</li>
+    <li><b>First launch:</b> macOS warns the app is not notarized yet — right-click
+    (Control-click) KD Music in Applications → <b>Open</b> → <b>Open</b>. After that it just opens.</li>
+    <li>It updates itself afterwards. A portable zip is on the Releases page too (unzip anywhere; same first-open step).</li>
+  </ol>
 
   <h2>Listen together with someone special</h2>
   <ol class="steps">

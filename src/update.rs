@@ -334,11 +334,9 @@ fn asset_name(version: &str) -> String {
     };
     if portable {
         format!("ytm-rs-portable-{version}{suffix}.zip")
-    } else if cfg!(target_os = "windows") {
-        // KD Music's Windows installer; macOS keeps the original dmg names.
-        format!("kdmusic-setup-{version}{suffix}.exe")
     } else {
-        format!("ytm-rs-setup-{version}{suffix}.{setup}")
+        // KD Music's installer: setup exe on Windows, dmg on macOS.
+        format!("kdmusic-setup-{version}{suffix}.{setup}")
     }
 }
 

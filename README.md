@@ -33,7 +33,37 @@ Based on the excellent [ytm-rs](https://github.com/grapedjuice/ytm-rs) by
   for rooms with friends, run the included relay on a PC or small server and
   both apps point at it.
 
-## Get KD Music (Linux, x86_64)
+## Get KD Music (Windows, Linux, macOS)
+
+Full illustrated guide: <https://sudu-mahaththaya.github.io/kdmusic/site/#install> —
+the short version per device:
+
+### Windows
+
+1. Download `kdmusic-setup-<version>.exe` from [Releases](../../releases)
+   (`-arm64` only for ARM Windows; most PCs use the plain one).
+2. Run it and click through Install. If SmartScreen warns (the app is not
+   code-signed yet), click **More info → Run anyway**.
+3. Open **KD Music** from the Start menu. It updates itself afterwards.
+
+No installer handy? The portable zip on the same page works too: unzip it
+anywhere and run `ytm-rs.exe` inside (yes, that file is KD Music) — it
+also self-updates. Uninstall in Settings → Apps → KD Music.
+
+### macOS
+
+1. Download the disk image for your chip from [Releases](../../releases):
+   `kdmusic-setup-<version>-macos-aarch64.dmg` (Apple silicon) or
+   `-macos-x86_64.dmg` (Intel).
+2. Drag **KD Music** to Applications.
+3. First launch: macOS warns the app is not notarized yet — right-click
+   (Control-click) it in Applications → **Open** → **Open**. After that it
+   just opens, and updates itself afterwards.
+
+A portable zip is on the Releases page too (unzip anywhere; same
+first-open step).
+
+### Linux (x86_64)
 
 **Easiest — one command:**
 ```sh

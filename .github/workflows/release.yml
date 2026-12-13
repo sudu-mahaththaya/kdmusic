@@ -413,13 +413,13 @@ jobs:
         run: |
           bin="target/$ARCH-apple-darwin/release/ytm-rs"
           stage="out/dmg-$ARCH"
-          dmg="out/ytm-rs-setup-$VERSION-macos-$ARCH.dmg"
+          dmg="out/kdmusic-setup-$VERSION-macos-$ARCH.dmg"
           mkdir -p "$stage"
           sh macos/bundle.sh "$bin" "$VERSION" "$stage"
           ln -s /Applications "$stage/Applications"
           # hdiutil on the hosted runners sometimes fails with "Resource busy"; retry.
           for try in 1 2 3; do
-            hdiutil create -volname "YT Music" -srcfolder "$stage" -ov -format UDZO "$dmg" && break
+            hdiutil create -volname "KD Music" -srcfolder "$stage" -ov -format UDZO "$dmg" && break
             sleep 10
           done
           [ -f "$dmg" ]
@@ -433,7 +433,7 @@ jobs:
         with:
           name: macos-${{ matrix.arch }}
           path: |
-            out/ytm-rs-setup-${{ env.VERSION }}-macos-${{ matrix.arch }}.dmg
+            out/kdmusic-setup-${{ env.VERSION }}-macos-${{ matrix.arch }}.dmg
             out/ytm-rs-portable-${{ env.VERSION }}-macos-${{ matrix.arch }}.zip
           if-no-files-found: error
 
