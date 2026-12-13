@@ -40,8 +40,10 @@ the short version per device:
 
 ### Windows
 
-1. Download `kdmusic-setup-<version>.exe` from [Releases](../../releases)
-   (`-arm64` only for ARM Windows; most PCs use the plain one).
+1. Download `kdmusic-setup-<version>.exe` from the newest
+   [release](../../releases) (`-arm64` only for ARM Windows; most PCs use
+   the plain one). On an older release with no setup exe yet, use the
+   portable zip below instead.
 2. Run it and click through Install. If SmartScreen warns (the app is not
    code-signed yet), click **More info → Run anyway**.
 3. Open **KD Music** from the Start menu. It updates itself afterwards.
@@ -52,9 +54,10 @@ also self-updates. Uninstall in Settings → Apps → KD Music.
 
 ### macOS
 
-1. Download the disk image for your chip from [Releases](../../releases):
-   `kdmusic-setup-<version>-macos-aarch64.dmg` (Apple silicon) or
-   `-macos-x86_64.dmg` (Intel).
+1. Download the disk image for your chip from the newest
+   [release](../../releases): `kdmusic-setup-<version>-macos-aarch64.dmg`
+   (Apple silicon) or `-macos-x86_64.dmg` (Intel). Older releases name the
+   same file `ytm-rs-setup-…-macos-….dmg`.
 2. Drag **KD Music** to Applications.
 3. First launch: macOS warns the app is not notarized yet — right-click
    (Control-click) it in Applications → **Open** → **Open**. After that it
