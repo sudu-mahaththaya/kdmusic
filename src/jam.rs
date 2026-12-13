@@ -31,9 +31,9 @@ const SERVER: &str = "wss://kdmusic-jam.sudu-mahaththaya.workers.dev";
 pub const ALPHABET: &str = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 pub const CODE_LEN: usize = 6;
 
-/// Link that opens the app (through the website) and joins the room.
+/// Link that opens the app (through the KD Music website) and joins the room.
 pub fn share_link(code: &str) -> String {
-    format!("https://grapedjuice.github.io/ytm-rs/jam/?c={code}")
+    format!("https://sudu-mahaththaya.github.io/kdmusic/site/jam/?c={code}")
 }
 
 /// A fresh random room code.

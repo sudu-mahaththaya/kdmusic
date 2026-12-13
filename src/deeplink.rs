@@ -1,5 +1,6 @@
 //! Links the app is launched with: jam links (`ytm-rs://jam/CODE`,
-//! `https://grapedjuice.github.io/ytm-rs/jam/?c=CODE`) and YouTube Music or YouTube
+//! `https://sudu-mahaththaya.github.io/kdmusic/site/jam/?c=CODE`, and the
+//! upstream `https://grapedjuice.github.io/ytm-rs/jam/?c=CODE`) and YouTube Music or YouTube
 //! links (`link::parse`).
 //!
 //! Clicking a link launches a new process with the URL as its argument. If another
@@ -52,7 +53,9 @@ pub fn parse(arg: &str) -> Option<String> {
         let (path, query) = rest.split_once('?')?;
         let lower = path.to_ascii_lowercase();
         let path = lower.trim_end_matches('/').trim_end_matches("/index.html");
-        if path != "grapedjuice.github.io/ytm-rs/jam" {
+        // KD Music's own site first; upstream's kept so links shared by older
+        // copies (and upstream itself) still join.
+        if path != "grapedjuice.github.io/ytm-rs/jam" && path != "sudu-mahaththaya.github.io/kdmusic/site/jam" {
             return None;
         }
         return query_param(query, "c").and_then(normalize);
@@ -488,6 +491,9 @@ mod tests {
         assert_eq!(parse("https://grapedjuice.github.io/ytm-rs/jam/?c=ABC234").as_deref(), Some("ABC234"));
         assert_eq!(parse("https://grapedjuice.github.io/ytm-rs/jam?c=abc234").as_deref(), Some("ABC234"));
         assert_eq!(parse("https://grapedjuice.github.io/ytm-rs/jam/index.html?x=1&c=abc234#top").as_deref(), Some("ABC234"));
+        // KD Music's own copy-link domain.
+        assert_eq!(parse("https://sudu-mahaththaya.github.io/kdmusic/site/jam/?c=ABC234").as_deref(), Some("ABC234"));
+        assert_eq!(parse("https://sudu-mahaththaya.github.io/kdmusic/site/jam/index.html?c=abc234").as_deref(), Some("ABC234"));
     }
 
     #[test]

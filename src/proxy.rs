@@ -405,14 +405,36 @@ fn has_login(p: &url::Url) -> bool {
     !p.username().is_empty() || p.password().is_some()
 }
 
+/// A TCP connection to `host:port`, racing every address the name resolves to
+/// (happy eyeballs): `TcpStream::connect` tries them one by one, so a network
+/// with a dead IPv6 route sinks the caller's whole timeout into the first,
+/// unreachable IPv6 address before the working IPv4 one is ever tried —
+/// Listen together then sits on "Connecting…" forever.
+async fn connect_any(host: &str, port: u16) -> std::io::Result<TcpStream> {
+    let mut addrs: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host, port)).await?.collect();
+    if addrs.len() == 1 {
+        return TcpStream::connect(addrs.pop().unwrap()).await;
+    }
+    use futures_util::StreamExt;
+    let mut pending: futures_util::stream::FuturesUnordered<_> = addrs.into_iter().map(TcpStream::connect).collect();
+    let mut last: Option<std::io::Error> = None;
+    while let Some(r) = pending.next().await {
+        match r {
+            Ok(s) => return Ok(s),
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(last.unwrap_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "no address")))
+}
+
 /// A TCP connection to `host:port`, through the active proxy when there is one.
 /// Used for Listen together's WebSocket, which reqwest doesn't carry.
 pub async fn connect(host: &str, port: u16) -> anyhow::Result<TcpStream> {
     let Some(p) = active().resolve().or_else(env_proxy) else {
-        return Ok(TcpStream::connect((host, port)).await?);
+        return Ok(connect_any(host, port).await?);
     };
     let (ph, pp) = (p.host_str().unwrap_or_default().to_owned(), p.port_or_known_default().unwrap_or(8080));
-    let mut s = TcpStream::connect((ph.as_str(), pp)).await?;
+    let mut s = connect_any(&ph, pp).await?;
     match p.scheme() {
         "socks5" | "socks5h" => socks5(&mut s, &p, host, port).await?,
         "http" => http_connect(&mut s, &p, host, port).await?,
