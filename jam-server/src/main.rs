@@ -738,7 +738,7 @@ async fn handle_conn(mut tcp: TcpStream, server: Shared) {
     };
     if !req.upgrade {
         match (req.method.as_str(), req.path.as_str()) {
-            ("GET", "/") => write_http(&mut tcp, "200 OK", "text/plain", "", "ytm-rs jam server").await,
+            ("GET", "/") => write_http(&mut tcp, "200 OK", "text/plain", "", "KD Music jam server").await,
             ("GET", "/stats") => {
                 let body = {
                     let srv = server.lock().unwrap();

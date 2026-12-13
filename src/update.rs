@@ -305,6 +305,13 @@ pub(crate) fn bundle_of(exe: &Path) -> Option<&Path> {
     exe.ancestors().nth(3).filter(|a| a.extension().is_some_and(|x| x == "app"))
 }
 
+/// The executable inside a macOS app bundle (`Contents/MacOS/…`), by looking,
+/// so an update works whatever the bundle and binary are named in a release.
+fn bundle_exe(bundle: &Path) -> Option<PathBuf> {
+    let macos = bundle.join("Contents/MacOS");
+    std::fs::read_dir(&macos).ok()?.filter_map(|e| e.ok()).map(|e| e.path()).find(|p| p.is_file())
+}
+
 /// The release asset this copy updates from.
 fn asset_name(version: &str) -> String {
     let portable = portable_dir().is_some();
@@ -969,7 +976,10 @@ fn replace_bundle(new: &Path, app: &Path, relaunch: bool) -> bool {
     let _ = std::fs::remove_dir_all(&old);
     log::info!("update: replaced {}", app.display());
     if relaunch {
-        start_after_exit(&app.join("Contents/MacOS/ytm-rs"));
+        // The new bundle's executable, whatever this release named it.
+        if let Some(exe) = bundle_exe(&app) {
+            start_after_exit(&exe);
+        }
     }
     true
 }
@@ -981,9 +991,14 @@ fn open_dmg(dmg: &Path, dir: &Path) -> anyhow::Result<PathBuf> {
     std::fs::create_dir_all(&mnt)?;
     let attached = std::process::Command::new("hdiutil").args(["attach", "-nobrowse", "-readonly", "-noautoopen", "-quiet", "-mountpoint"]).arg(&mnt).arg(dmg).status()?;
     anyhow::ensure!(attached.success(), "couldn't open {}", dmg.display());
-    let copied = std::process::Command::new("ditto").arg(mnt.join("ytm-rs.app")).arg(dir.join("ytm-rs.app")).status();
+    // The bundle in the image, whatever this release named it (KD Music.app now).
+    let Some(src) = std::fs::read_dir(&mnt).ok().and_then(|d| d.filter_map(|e| e.ok()).map(|e| e.path()).find(|p| p.extension().is_some_and(|x| x == "app"))) else {
+        anyhow::bail!("no app in {}", dmg.display());
+    };
+    let dst = dir.join(src.file_name().unwrap_or_default());
+    let copied = std::process::Command::new("ditto").arg(&src).arg(&dst).status();
     let _ = std::process::Command::new("hdiutil").args(["detach", "-quiet"]).arg(&mnt).status();
-    let exe = dir.join("ytm-rs.app/Contents/MacOS/ytm-rs");
+    let exe = bundle_exe(&dst).unwrap_or_default();
     anyhow::ensure!(copied.is_ok_and(|s| s.success()) && exe.exists(), "couldn't copy the app out of {}", dmg.display());
     Ok(exe)
 }
