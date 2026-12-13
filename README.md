@@ -12,7 +12,7 @@ all-in-one pack that sets everything up by itself.
 Based on the excellent [ytm-rs](https://github.com/grapedjuice/ytm-rs) by
 **grapedjuice** and its contributors (see [Credits](#credits)).
 
-**Website:** https://sudu-mahaththaya.github.io/kdmusic/ ·
+**Website:** https://sudu-mahaththaya.github.io/kdmusic/site/ ·
 **Download:** [GitHub Releases](https://github.com/sudu-mahaththaya/kdmusic/releases)
 
 ## Features
