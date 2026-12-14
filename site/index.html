@@ -1,161 +1,493 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>KD Music — native YouTube Music for your desktop</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>KD Music — native YouTube Music for desktop, with Listen Together parties</title>
+<meta name="description" content="KD Music is a free, fast native YouTube Music desktop app in Rust for Windows, Linux and macOS — with Listen Together parties, roles (King, Queen, DJ, Mod, VIP, Partner), room chat and reactions. No Electron, no account needed for rooms.">
+<meta name="author" content="Sudu Mahaththaya">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1">
+<link rel="canonical" href="https://sudu-mahaththaya.github.io/kdmusic/site/">
+<meta name="theme-color" content="#0b0707">
+<meta name="color-scheme" content="dark">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="KD Music">
+<meta property="og:locale" content="en_US">
+<meta property="og:url" content="https://sudu-mahaththaya.github.io/kdmusic/site/">
+<meta property="og:title" content="KD Music — your music, together">
+<meta property="og:description" content="A fast native YouTube Music desktop app in Rust. Host a Listen Together party, hand out the roles, and hear the same song at the same moment — up to 16 people.">
+<meta property="og:image" content="https://sudu-mahaththaya.github.io/kdmusic/site/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:alt" content="KD Music — native YouTube Music for your desktop">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="KD Music — your music, together">
+<meta name="twitter:description" content="A fast native YouTube Music desktop app in Rust, with Listen Together parties, roles, chat and reactions. Free and open source.">
+<meta name="twitter:image" content="https://sudu-mahaththaya.github.io/kdmusic/site/og.png">
+<meta name="twitter:image:alt" content="KD Music — native YouTube Music for your desktop">
 <link rel="icon" href="favicon.ico" sizes="any">
 <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="manifest" href="site.webmanifest">
-<meta name="description" content="KD Music is a fast native YouTube Music desktop app in Rust, with Listen Together rooms, chat and King & Queen roles. Easy one-command install.">
-<style>
-  :root {
-    --blue: #2563eb; --blue2: #38bdf8; --pink: #ff5c8a;
-    --bg: #0b1220; --card: #121c33; --text: #eef2ff; --dim: #a8b3cf;
-  }
-  * { box-sizing: border-box; }
-  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); line-height: 1.6; }
-  a { color: var(--blue2); }
-  .hero { text-align: center; padding: 64px 20px 48px; background: linear-gradient(160deg, #1d4ed8 0%, #2563eb 45%, #0ea5e9 100%); }
-  .hero img { width: 120px; height: 120px; border-radius: 26px; box-shadow: 0 18px 40px rgba(0,0,0,.35); }
-  .hero h1 { font-size: 3rem; margin: 18px 0 6px; letter-spacing: .5px; }
-  .hero p.tag { font-size: 1.22rem; color: #dbeafe; max-width: 640px; margin: 0 auto 26px; }
-  .buttons a { display: inline-block; margin: 6px; padding: 13px 26px; border-radius: 999px; font-weight: 700; text-decoration: none; }
-  .btn-primary { background: #fff; color: #1d4ed8; }
-  .btn-ghost { border: 2px solid rgba(255,255,255,.7); color: #fff; }
-  .wrap { max-width: 980px; margin: 0 auto; padding: 36px 20px; }
-  h2 { font-size: 1.7rem; margin: 34px 0 14px; }
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
-  .card { background: var(--card); border: 1px solid #1e2b4d; border-radius: 16px; padding: 20px; }
-  .card .icon { font-size: 1.7rem; }
-  .card h3 { margin: 8px 0 6px; }
-  .card p { color: var(--dim); margin: 0; }
-  .queen { color: var(--pink); font-weight: 700; }
-  pre { background: #0a1020; border: 1px solid #1e2b4d; border-radius: 12px; padding: 16px; overflow-x: auto; font-size: .95rem; }
-  code { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; }
-  ol.steps li { margin: 8px 0; color: var(--dim); }
-  ol.steps b { color: var(--text); }
-  footer { text-align: center; color: var(--dim); padding: 36px 20px 48px; font-size: .95rem; }
-  footer .logo-name { color: var(--text); font-weight: 700; }
-</style>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@700;800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500&family=Noto+Sans+JP:wght@700&display=swap">
+<link rel="stylesheet" href="styles.css?v=0.4.8">
+<script type="application/ld+json">
+{"@context":"https://schema.org","@graph":[
+{"@type":"WebSite","@id":"https://sudu-mahaththaya.github.io/kdmusic/site/#website","url":"https://sudu-mahaththaya.github.io/kdmusic/site/","name":"KD Music","description":"A fast native YouTube Music desktop app in Rust, with Listen Together parties.","publisher":{"@id":"https://sudu-mahaththaya.github.io/kdmusic/site/#person"},"inLanguage":"en"},
+{"@type":"Person","@id":"https://sudu-mahaththaya.github.io/kdmusic/site/#person","name":"Sudu Mahaththaya","url":"https://github.com/sudu-mahaththaya"},
+{"@type":"SoftwareApplication","@id":"https://sudu-mahaththaya.github.io/kdmusic/site/#app","name":"KD Music","url":"https://sudu-mahaththaya.github.io/kdmusic/site/","downloadUrl":"https://github.com/sudu-mahaththaya/kdmusic/releases/latest","applicationCategory":"MultimediaApplication","operatingSystem":"Windows, Linux, macOS","softwareVersion":"0.4.8","license":"https://www.gnu.org/licenses/gpl-3.0.html","isAccessibleForFree":true,"offers":{"@type":"Offer","price":0,"priceCurrency":"USD"},"author":{"@id":"https://sudu-mahaththaya.github.io/kdmusic/site/#person"},"screenshot":["https://sudu-mahaththaya.github.io/kdmusic/site/img/app/now-playing-1600.webp","https://sudu-mahaththaya.github.io/kdmusic/site/img/app/jam-party.png"],"featureList":"Native Rust playback with synced lyrics and themes, Listen Together parties for up to 16 people, King, Queen, DJ, Mod and VIP roles plus a self-set Partner badge, room chat with reactions and pinning, join approval, host migration with resume tokens, and a fully-Rust Jam relay you can self-host."},
+{"@type":"FAQPage","mainEntity":[
+{"@type":"Question","name":"Is KD Music free?","acceptedAnswer":{"@type":"Answer","text":"Yes. KD Music is free and open source under the GPL-3.0 license, and every download on the Releases page is free."}},
+{"@type":"Question","name":"Does KD Music need a YouTube Music account?","acceptedAnswer":{"@type":"Answer","text":"No. Public browsing and playback work without signing in, and Listen Together rooms need no account at all. Sign in with your own YouTube Music account only if you want your library, playlists and likes."}},
+{"@type":"Question","name":"How does Listen Together work?","acceptedAnswer":{"@type":"Answer","text":"The host starts a party and shares a 6-letter code or link. Everyone hears the same song at the same moment, each streaming on their own device, with chat built in. The host is the King and can hand out Queen, DJ, Mod and VIP roles; anyone can show a Partner badge. Up to 16 people can join one party."}},
+{"@type":"Question","name":"Can I run my own Jam relay?","acceptedAnswer":{"@type":"Answer","text":"Yes. The all-in-one pack includes kdmusic-jam, a standalone Rust relay with no account and no cloud needed. Run it on a PC or small server and point KD Music at it with the YTM_JAM_SERVER environment variable."}},
+{"@type":"Question","name":"Which platforms does KD Music support?","acceptedAnswer":{"@type":"Answer","text":"Windows (x64 and ARM64), Linux (x86_64: one-command install, .deb, .rpm, Arch package, AppImage and portable tarball) and macOS (Apple silicon and Intel). Installed copies update themselves."}}
+]}
+]}
+</script>
 </head>
 <body>
+<a class="skip" href="#main">Skip to content</a>
 
-<header class="hero">
-  <img src="kdmusic.png" alt="KD Music logo">
-  <h1>KD Music</h1>
-  <p class="tag">A native, fast YouTube Music desktop app in Rust — with
-  Listen Together rooms, chat, and just two lovely roles: the King 👑 and his Queen 💗.</p>
-  <div class="buttons">
-    <a class="btn-primary" href="https://github.com/sudu-mahaththaya/kdmusic/releases">Download KD Music</a>
-    <a class="btn-ghost" href="https://github.com/sudu-mahaththaya/kdmusic">View on GitHub</a>
+<header class="nav" id="nav">
+  <a class="nav__brand" href="#top" aria-label="KD Music home">
+    <img src="kdmusic.png" alt="" width="28" height="28" style="border-radius:7px">
+    <span>KD Music</span>
+  </a>
+  <nav class="nav__links" aria-label="Sections">
+    <a href="#party">Party</a>
+    <a href="#features">Features</a>
+    <a href="#screenshots">Screenshots</a>
+    <a href="#install">Install</a>
+    <a href="#faq">FAQ</a>
+  </nav>
+  <div class="nav__actions">
+    <a class="gh-pill" href="https://github.com/sudu-mahaththaya/kdmusic" aria-label="KD Music on GitHub">&#9733; <span class="gh-pill__label">Star</span><span class="gh-pill__count" data-stars></span></a>
+    <a class="btn btn--primary btn--sm" href="#install">Download</a>
   </div>
 </header>
 
-<main class="wrap">
-  <h2>Why KD Music?</h2>
-  <div class="grid">
-    <div class="card">
-      <div class="icon">🦀</div>
-      <h3>Native &amp; fast</h3>
-      <p>Written in Rust with egui — no browser, no Electron. Your library,
-      playlists and themes, opening instantly.</p>
+<main id="main">
+  <!-- ===================== hero ===================== -->
+  <section class="hero" id="top">
+    <canvas class="hero__bg" data-warp="hero" aria-hidden="true"></canvas>
+    <div class="hero__grain" aria-hidden="true"></div>
+    <div class="hero__inner">
+      <a class="chip" data-rel hidden href="https://github.com/sudu-mahaththaya/kdmusic/releases/tag/v0.4.8">
+        <span class="chip__dot" aria-hidden="true"></span>
+        <span data-version>v0.4.8</span> is out
+        <span class="chip__sep" aria-hidden="true"></span>
+        <span class="chip__more" data-date-wrap hidden><span data-date>December 15, 2026</span></span>
+      </a>
+      <h1 class="hero__title">
+        <span class="kline"><span class="kw">KD</span> <span class="kw">Music:</span></span>
+        <span class="kline"><span class="kw">your</span> <span class="kw">music,</span> <span class="kw">together.</span></span>
+      </h1>
+      <p class="hero__sub">A fast, native YouTube Music desktop app in Rust — no browser, no Electron. Host a Listen Together party, hand out the roles from King and Queen to DJ, Mod and VIP, and hear the same song at the same moment, up to 16 people.</p>
+      <div class="hero__cta">
+        <a class="btn btn--primary btn--lg" href="#install"><span data-os-label>Download KD Music</span></a>
+        <a class="btn btn--ghost btn--lg" href="#party">Meet the party</a>
+      </div>
+      <p class="hero__meta">Free &amp; open source (GPL-3.0) · Windows · Linux · macOS · No account needed for rooms</p>
     </div>
-    <div class="card">
-      <div class="icon">🎧</div>
-      <h3>Listen together</h3>
-      <p>Host a Jam, share the 6-letter code, and up to 16 people hear the
-      same song at the same moment.</p>
+
+    <div class="scrollframe" data-scrollframe>
+      <div class="scrollframe__stage">
+        <div class="device" data-device>
+          <div class="device__bar" aria-hidden="true"><i></i><i></i><i></i><span>KD Music — now playing</span></div>
+          <img src="img/app/now-playing-1600.webp" alt="KD Music playing a song full screen, with synced lyrics over the artwork" fetchpriority="high">
+        </div>
+      </div>
     </div>
-    <div class="card">
-      <div class="icon">💬</div>
-      <h3>Room chat</h3>
-      <p>Talk while you listen — the relay stamps every line, and late
-      joiners still see the last 50 messages.</p>
+  </section>
+
+  <!-- ===================== stats ===================== -->
+  <section class="stats" aria-label="KD Music in numbers">
+    <div class="stats__grid">
+      <div class="stat">
+        <div class="stat__num"><b data-tick="16">16</b></div>
+        <div class="stat__label">people in one party, hearing the same song at the same moment</div>
+      </div>
+      <div class="stat">
+        <div class="stat__num"><b data-tick="0">0</b></div>
+        <div class="stat__label">accounts needed to host a room</div>
+      </div>
+      <div class="stat">
+        <div class="stat__num"><b data-tick="3">3</b></div>
+        <div class="stat__label">platforms — Windows, Linux and macOS, plus ARM64 Windows</div>
+      </div>
+      <div class="stat">
+        <div class="stat__num"><b data-tick="100">100</b><small>% Rust</small></div>
+        <div class="stat__label">app and Jam relay alike — no Electron anywhere</div>
+      </div>
     </div>
-    <div class="card">
-      <div class="icon">👑💗</div>
-      <h3>King &amp; Queen</h3>
-      <p>Just two roles. The host is the King; with one tap he crowns his
-      <span class="queen">Queen</span> — a pink heart badge in the list and in chat.</p>
-    </div>
-    <div class="card">
-      <div class="icon">🖥️</div>
-      <h3>Fully Rust relay</h3>
-      <p>The pack includes its own Jam relay (<code>kdmusic-jam</code>) — no
-      cloud account needed to listen together at home.</p>
-    </div>
-    <div class="card">
-      <div class="icon">📦</div>
-      <h3>Easy install</h3>
-      <p>A short guide below for every device, and KD Music (blue logo
-      included) lands in your app menu. Uninstall any time, just as easily.</p>
-    </div>
+    <p class="stats__note">Honest numbers from the app itself: 16 is the room cap in the relay, 0 is what a room costs you in accounts.</p>
+  </section>
+
+  <!-- ===================== feature rows ===================== -->
+  <div class="rows">
+    <section class="row" id="party">
+      <div class="row__copy">
+        <p class="eyebrow">Listen together</p>
+        <h3>One song. Everyone. At the same moment.</h3>
+        <p>Host a party, share the 6-letter code, and friends hear exactly what you hear — each on their own device, kept in sync by the host's app. Chat while it plays, queue songs together, and let the party run itself.</p>
+        <ul class="feat__list">
+          <li><b>Roles for the whole party</b> — King hosts, Queen is crowned, DJ steers the decks, Mod moderates, VIP skips the queue cap, and anyone can show a Partner badge.</li>
+          <li><b>Queues that agree</b> — "as added" or turn-by-turn by listener, with per-guest caps and approval mode.</li>
+          <li><b>Host migration</b> — if the host drops, the party waits 60 seconds for them, then the longest-waiting guest takes the crown with queue, roles and chat intact.</li>
+        </ul>
+      </div>
+      <figure class="row__shot">
+        <img src="img/app/jam-party.png" alt="A Listen Together party in KD Music: synced playback, the shared queue and room chat" loading="lazy">
+      </figure>
+    </section>
+
+    <section class="row row--flip">
+      <div class="row__copy">
+        <p class="eyebrow">Lyrics &amp; themes</p>
+        <h3>Lyrics that keep time.</h3>
+        <p>Word-by-word karaoke lyrics with romaji and translation, over artwork that warps to the music — in more than twenty themes, from a soft classic fade to a white-hot burn.</p>
+        <ul class="feat__list">
+          <li><b>Timed to the word</b> — the active line fills in as it is sung; tap any line to jump there.</li>
+          <li><b>Try the styles below</b> — Classic, Apple Music, Glow, Burn, Karaoke and Spotlight, live on this page.</li>
+          <li><b>Made to look alive</b> — animated backgrounds, custom themes, and artwork that moves with the song.</li>
+        </ul>
+      </div>
+      <figure class="row__shot">
+        <img src="img/app/colorful-vocals-1600.webp" alt="The Colorful Vocals theme with big word-by-word lyrics in KD Music" loading="lazy">
+      </figure>
+    </section>
   </div>
 
-  <h2 id="install">Install KD Music on your device</h2>
-  <p style="color:var(--dim)">Pick your device — every way installs the same KD Music (blue logo),
-  with Listen Together rooms and chat included. Newest downloads:
-  <a href="https://github.com/sudu-mahaththaya/kdmusic/releases">GitHub Releases</a>.</p>
+  <!-- ===================== lyrics demo ===================== -->
+  <section class="section" aria-labelledby="lyrics-h">
+    <div class="section__head">
+      <p class="eyebrow">Try it here</p>
+      <h2 id="lyrics-h">Live lyrics, the way the app sings them</h2>
+      <p class="lede">A real slice of the request engine, running in your browser. Pick a style — the artwork warps to match.</p>
+    </div>
 
-  <h3>🪟 Windows</h3>
-  <ol class="steps">
-    <li><b>Download</b> <code>kdmusic-setup-&lt;version&gt;.exe</code> from the newest release
-    (choose <code>-arm64</code> only for ARM Windows; most PCs use the plain one).
-    On an older release with no setup exe yet, use the portable zip below instead.</li>
-    <li><b>Run it</b> and click through Install. If Windows shows a blue SmartScreen
-    popup — the app is not code-signed yet — click <b>More info → Run anyway</b>.</li>
-    <li><b>Open KD Music</b> from the Start menu or desktop shortcut. It updates itself now and then.</li>
-  </ol>
-  <p style="color:var(--dim)">No installer handy? The portable zip on the same page works too:
-  unzip it anywhere and run <code>ytm-rs.exe</code> inside (yes, that file is KD Music) — it also self-updates.
-  Uninstall any time in Settings → Apps → KD Music.</p>
+    <div class="player" data-player data-theme="classic">
+      <canvas class="player__bg" data-warp="player" aria-hidden="true"></canvas>
+      <div class="player__scrim" aria-hidden="true"></div>
+      <div class="player__top">
+        <span class="player__badge">Live demo · さくら さくら</span>
+        <div class="player__toggles">
+          <button type="button" class="pill" data-toggle="romaji" aria-pressed="true">Romaji</button>
+          <button type="button" class="pill" data-toggle="trans" aria-pressed="true">English</button>
+        </div>
+      </div>
+      <div class="player__body">
+        <div class="player__art">
+          <canvas class="player__cover" data-cover width="512" height="512" role="img" aria-label="Cover art generated on this page: cherry blossoms at dusk"></canvas>
+          <div class="player__meta">
+            <strong><span lang="ja">さくら さくら</span></strong>
+            <span>Traditional folk song · public domain</span>
+          </div>
+        </div>
+        <div class="player__lyrics" data-lyrics>
+          <div class="lyr__track" data-track></div>
+        </div>
+      </div>
+      <div class="player__bar">
+        <button type="button" class="playbtn" data-play aria-label="Pause">
+          <svg class="i-pause" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="4" width="4" height="16" rx="1.2"/><rect x="14" y="4" width="4" height="16" rx="1.2"/></svg>
+          <svg class="i-play" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>
+        </button>
+        <span class="player__time" data-time>0:00</span>
+        <div class="player__progress" data-progress role="slider" tabindex="0" aria-label="Seek" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i data-fill></i></div>
+        <span class="player__time" data-dur>0:30</span>
+      </div>
+    </div>
 
-  <h3>🐧 Linux</h3>
-  <p style="color:var(--dim)">Easiest — one command in a terminal (x86_64):</p>
-  <pre><code>curl -fsSL https://raw.githubusercontent.com/sudu-mahaththaya/kdmusic/main/linux/install.sh | sh</code></pre>
-  <ul style="color:var(--dim)">
-    <li>app + Jam relay in <code>~/.local/lib/kdmusic</code>, with <code>kdmusic</code> and <code>kdmusic-jam</code> commands;</li>
-    <li>a <b>KD Music</b> menu entry with the blue logo — its own separate app (your sign-ins carry over);</li>
-    <li>missing system libraries installed automatically (asks for your password);</li>
-    <li>uninstall any time: <code>~/.local/lib/kdmusic/install.sh --uninstall</code>.</li>
-  </ul>
-  <p style="color:var(--dim)">Prefer files? Download the all-in-one pack from Releases, extract it, and run
-  <code>./install.sh</code> — or <code>./start.sh</code> to run portably with nothing installed.
-  .deb, .rpm and AppImage packages are on the Releases page too.</p>
+    <div class="themepick" role="radiogroup" aria-label="Lyric style">
+      <button type="button" role="radio" aria-checked="true" data-style="classic"><b>Classic</b><span>Soft fade</span></button>
+      <button type="button" role="radio" aria-checked="false" data-style="apple"><b>Apple Music</b><span>Upcoming blur</span></button>
+      <button type="button" role="radio" aria-checked="false" data-style="glow"><b>Lyric Glow</b><span>Soft halo</span></button>
+      <button type="button" role="radio" aria-checked="false" data-style="burn"><b>Burn</b><span>White-hot line</span></button>
+      <button type="button" role="radio" aria-checked="false" data-style="karaoke"><b>Karaoke</b><span>Word sweep</span></button>
+      <button type="button" role="radio" aria-checked="false" data-style="spotlight"><b>Spotlight</b><span>Past spotlight</span></button>
+    </div>
+  </section>
 
-  <h3>🍎 macOS</h3>
-  <ol class="steps">
-    <li><b>Download</b> the disk image for your chip from Releases:
-    <code>kdmusic-setup-&lt;version&gt;-macos-aarch64.dmg</code> (Apple silicon) or
-    <code>-macos-x86_64.dmg</code> (Intel). Older releases name the same file
-    <code>ytm-rs-setup-…-macos-….dmg</code>.</li>
-    <li><b>Drag KD Music to Applications</b> in the window that opens.</li>
-    <li><b>First launch:</b> macOS warns the app is not notarized yet — right-click
-    (Control-click) KD Music in Applications → <b>Open</b> → <b>Open</b>. After that it just opens.</li>
-    <li>It updates itself afterwards. A portable zip is on the Releases page too (unzip anywhere; same first-open step).</li>
-  </ol>
+  <!-- ===================== showcase ===================== -->
+  <section class="section" id="screenshots" aria-labelledby="shots-h" style="padding-top:0">
+    <div class="section__head">
+      <p class="eyebrow">Screenshots</p>
+      <h2 id="shots-h">One app, every mood</h2>
+      <p class="lede">Home, the full-screen player, a party in full swing, and themes for every taste — all native, all instant.</p>
+    </div>
+    <div class="showcase" data-showcase>
+      <div class="showcase__tabs" role="tablist" aria-label="Screenshot">
+        <button type="button" role="tab" data-shot="now" aria-selected="true">Now playing</button>
+        <button type="button" role="tab" data-shot="home" aria-selected="false">Home</button>
+        <button type="button" role="tab" data-shot="jam" aria-selected="false">Party</button>
+        <button type="button" role="tab" data-shot="themes" aria-selected="false">Themes</button>
+      </div>
+      <div class="showcase__frame">
+        <img class="is-on" data-shot-img="now" src="img/app/now-playing-1600.webp" alt="KD Music now playing view with synced lyrics" loading="lazy">
+        <img data-shot-img="home" src="img/app/home-tall-1440.webp" alt="KD Music home screen with playlists and mixes" loading="lazy">
+        <img data-shot-img="jam" src="img/app/jam-party.png" alt="A Listen Together party in KD Music, with chat and the shared queue" loading="lazy">
+        <img data-shot-img="themes" src="img/app/expressive-1600.webp" alt="An expressive theme in KD Music" loading="lazy">
+      </div>
+    </div>
+  </section>
 
-  <h2>Listen together with someone special</h2>
-  <ol class="steps">
-    <li><b>Just host a room:</b> by default both apps use the public KD Music relay — share the code anywhere. Running your own? <code>./kdmusic-jam --addr 0.0.0.0:8787</code> on one PC, keep it open.</li>
-    <li><b>Other PC:</b> start KD Music with <code>YTM_JAM_SERVER=ws://192.168.1.5:8787 kdmusic</code> (use your PC's address from <code>hostname -I</code>).</li>
-    <li><b>Host a room</b> in KD Music, share the 6-letter code — she joins, you chat, and tap <span class="queen">Queen</span> on her name. 👑💗</li>
-  </ol>
+  <!-- ===================== themes marquee ===================== -->
+  <section class="section" aria-labelledby="themes-h" style="padding-top:0">
+    <div class="themes__split">
+      <div class="themes__copy">
+        <p class="eyebrow">Themes</p>
+        <h2 id="themes-h">Dress it how the song feels</h2>
+        <p class="lede" style="margin-left:0">Twenty-plus built-in looks — animated backgrounds, glass, glow and out-and-out expressive colour — plus your own. Artwork warps and breathes with the music.</p>
+        <details class="themes__all">
+          <summary>Every built-in theme</summary>
+          <ul class="themes__names">
+            <li><b>Classic</b></li>
+            <li><b>Apple Music</b><span>v1 &amp; v3</span></li>
+            <li><b>Burn</b></li>
+            <li><b>Clarity</b></li>
+            <li><b>Colorful Vocals</b></li>
+            <li><b>Dynamic Background</b></li>
+            <li><b>Expressive</b></li>
+            <li><b>Fluent</b></li>
+            <li><b>Glassy Blur</b></li>
+            <li><b>Lucid</b></li>
+            <li><b>Lyric Glow</b></li>
+            <li><b>Material 3</b></li>
+            <li><b>Minimal</b></li>
+            <li><b>Modern Player</b></li>
+            <li><b>Opacity Karaoke</b></li>
+            <li><b>Spinning Record</b></li>
+            <li><b>Spotlight</b></li>
+          </ul>
+        </details>
+      </div>
+      <div class="marquee3d" aria-hidden="true">
+        <div class="marquee3d__plane">
+          <div class="marquee3d__col" style="--dur:42s">
+            <img src="img/app/apple-music-v3-800.webp" alt="" loading="lazy"><img src="img/app/burn-800.webp" alt="" loading="lazy">
+            <img src="img/app/apple-music-v3-800.webp" alt="" loading="lazy"><img src="img/app/burn-800.webp" alt="" loading="lazy">
+            <img src="img/app/apple-music-v3-800.webp" alt="" loading="lazy"><img src="img/app/burn-800.webp" alt="" loading="lazy">
+            <img src="img/app/apple-music-v3-800.webp" alt="" loading="lazy"><img src="img/app/burn-800.webp" alt="" loading="lazy">
+          </div>
+          <div class="marquee3d__col" style="--dur:48s">
+            <img src="img/app/colorful-vocals-800.webp" alt="" loading="lazy"><img src="img/app/expressive-800.webp" alt="" loading="lazy">
+            <img src="img/app/colorful-vocals-800.webp" alt="" loading="lazy"><img src="img/app/expressive-800.webp" alt="" loading="lazy">
+            <img src="img/app/colorful-vocals-800.webp" alt="" loading="lazy"><img src="img/app/expressive-800.webp" alt="" loading="lazy">
+            <img src="img/app/colorful-vocals-800.webp" alt="" loading="lazy"><img src="img/app/expressive-800.webp" alt="" loading="lazy">
+          </div>
+          <div class="marquee3d__col" style="--dur:38s">
+            <img src="img/app/material3-800.webp" alt="" loading="lazy"><img src="img/app/spotlight-800.webp" alt="" loading="lazy">
+            <img src="img/app/material3-800.webp" alt="" loading="lazy"><img src="img/app/spotlight-800.webp" alt="" loading="lazy">
+            <img src="img/app/material3-800.webp" alt="" loading="lazy"><img src="img/app/spotlight-800.webp" alt="" loading="lazy">
+            <img src="img/app/material3-800.webp" alt="" loading="lazy"><img src="img/app/spotlight-800.webp" alt="" loading="lazy">
+          </div>
+          <div class="marquee3d__col" style="--dur:45s">
+            <img src="img/app/now-playing-800.webp" alt="" loading="lazy"><img src="img/app/jp-800.webp" alt="" loading="lazy">
+            <img src="img/app/now-playing-800.webp" alt="" loading="lazy"><img src="img/app/jp-800.webp" alt="" loading="lazy">
+            <img src="img/app/now-playing-800.webp" alt="" loading="lazy"><img src="img/app/jp-800.webp" alt="" loading="lazy">
+            <img src="img/app/now-playing-800.webp" alt="" loading="lazy"><img src="img/app/jp-800.webp" alt="" loading="lazy">
+          </div>
+          <div class="marquee3d__col" style="--dur:40s">
+            <img src="img/app/spinning-record-800.webp" alt="" loading="lazy"><img src="img/app/recover-800.webp" alt="" loading="lazy">
+            <img src="img/app/spinning-record-800.webp" alt="" loading="lazy"><img src="img/app/recover-800.webp" alt="" loading="lazy">
+            <img src="img/app/spinning-record-800.webp" alt="" loading="lazy"><img src="img/app/recover-800.webp" alt="" loading="lazy">
+            <img src="img/app/spinning-record-800.webp" alt="" loading="lazy"><img src="img/app/recover-800.webp" alt="" loading="lazy">
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
 
-  <h2>Build it yourself</h2>
-  <pre><code>git clone https://github.com/sudu-mahaththaya/kdmusic.git
-cd kdmusic
-cargo build --release --locked
-cargo test --locked</code></pre>
+  <!-- ===================== bento features ===================== -->
+  <section class="section" id="features" aria-labelledby="feat-h">
+    <div class="section__head">
+      <p class="eyebrow">Why KD Music</p>
+      <h2 id="feat-h">Made for listening together</h2>
+      <p class="lede">A serious YouTube Music player first — and the most fun way to hear it with other people.</p>
+    </div>
+    <div class="bento">
+      <article class="card card--wide" data-glow>
+        <div class="card__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4.5 13.5H11L9.5 22 19 10h-6.5L13 2z"/></svg></div>
+        <h3>Native &amp; fast</h3>
+        <p>Written in Rust with egui — no browser, no Electron. Library, playlists, uploads, downloads and themes open instantly, and the app updates itself.</p>
+      </article>
+      <article class="card" data-glow>
+        <div class="card__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8l4.5 4L12 5l4.5 7L21 8v9H3z"/><path d="M4 21h16"/></svg></div>
+        <h3>Roles for the party</h3>
+        <p>The host is the King. Crown a Queen, hand the decks to a DJ, appoint a Mod, VIP a friend — and show your own Partner badge whenever you like.</p>
+      </article>
+      <article class="card" data-glow>
+        <div class="card__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-8 8H4l2.3-2.9A8 8 0 1 1 21 12z"/></svg></div>
+        <h3>Chat &amp; reactions</h3>
+        <p>Talk while you listen. The relay stamps every line, late joiners see the last 50, and reactions drift through the room.</p>
+      </article>
+      <article class="card" data-glow>
+        <div class="card__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/><circle cx="12" cy="12" r="3.2"/></svg></div>
+        <h3>Host migration</h3>
+        <p>Connection drops? The party waits 60 seconds for the host, then the longest-waiting guest takes the crown — queue, roles and chat intact.</p>
+      </article>
+      <article class="card" data-glow>
+        <div class="card__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg></div>
+        <h3>Fully-Rust relay</h3>
+        <p>The pack includes its own Jam relay (<code>kdmusic-jam</code>) — run it at home for rooms with friends, no cloud account needed.</p>
+      </article>
+      <article class="card" data-glow>
+        <div class="card__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V6l10-2v11"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="15" r="2.5"/></svg></div>
+        <h3>Lyrics &amp; themes</h3>
+        <p>Word-by-word karaoke lyrics with romaji and translation, animated backgrounds and twenty-plus themes.</p>
+      </article>
+      <article class="card" data-glow>
+        <div class="card__icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 11l5 5 5-5"/><path d="M4 21h16"/></svg></div>
+        <h3>Easy install</h3>
+        <p>One-command install on Linux, setup exe on Windows, disk image on macOS — and it updates itself from there.</p>
+      </article>
+    </div>
+  </section>
+
+  <!-- ===================== how it works (beams) ===================== -->
+  <section class="section" aria-labelledby="how-h" style="padding-top:0">
+    <div class="section__head">
+      <p class="eyebrow">Under the hood</p>
+      <h2 id="how-h">A tiny Rust relay keeps the beat</h2>
+      <p class="lede">No audio ever passes through the relay — each app streams for itself, and the relay just keeps everyone on the same moment.</p>
+    </div>
+    <div class="beams" data-beams>
+      <svg class="beams__svg" data-beams-svg aria-hidden="true"></svg>
+      <div class="beams__col">
+        <div class="node" data-node="in"><span class="node__dot"></span><span><b>You, the host</b><small>your app leads · queue &amp; playback</small></span></div>
+        <div class="node" data-node="in"><span class="node__dot"></span><span><b>Your friends</b><small>same song · same moment</small></span></div>
+        <div class="node" data-node="in"><span class="node__dot"></span><span><b>Someone special</b><small>Queen, DJ, Mod, VIP or Partner</small></span></div>
+      </div>
+      <div class="beams__hub" data-node="hub">
+        <b>Jam relay</b>
+        <small>sync · chat · roles</small>
+      </div>
+      <div class="beams__col">
+        <div class="node" data-node="out"><span class="node__dot"></span><span><b>Everyone in sync</b><small>drift corrected to the host</small></span></div>
+        <div class="node" data-node="out"><span class="node__dot"></span><span><b>Chat &amp; reactions</b><small>stamped by the relay</small></span></div>
+        <div class="node" data-node="out"><span class="node__dot"></span><span><b>Roles &amp; badges</b><small>King · Queen · DJ · Mod · VIP</small></span></div>
+      </div>
+    </div>
+
+    <div class="notes">
+      <article class="note">
+        <p class="note__k">Privacy by design</p>
+        <h3>No audio through the server</h3>
+        <p>Your music never touches a relay. Rooms need no account, and the public stats page only ever shows counts — never room codes, names or songs.</p>
+      </article>
+      <article class="note">
+        <p class="note__k">Open source</p>
+        <h3>Free, under GPL-3.0</h3>
+        <p>Every download is free, the source is on GitHub, and you can run the whole stack yourself — app and relay alike.</p>
+      </article>
+      <article class="note">
+        <p class="note__k">Sync you can trust</p>
+        <h3>Same moment, no drift</h3>
+        <p>The host's position is re-stamped every few seconds and guests ease back into line — joining mid-song lands you on the beat.</p>
+      </article>
+    </div>
+  </section>
+
+  <!-- ===================== download ===================== -->
+  <section class="section" id="install" aria-labelledby="dl-h">
+    <div class="dl">
+      <span class="dl__beam" aria-hidden="true"></span>
+      <img class="dl__icon" src="kdmusic.png" alt="" width="96" height="96">
+      <h2 id="dl-h">Install KD Music</h2>
+      <p class="dl__ver"><span data-rel hidden>Latest: <span data-version>v0.4.8</span><span data-date-wrap hidden> · <span data-date>December 15, 2026</span></span></span></p>
+      <div class="dl__cta">
+        <a class="btn btn--primary btn--lg" href="https://github.com/sudu-mahaththaya/kdmusic/releases/latest"><span data-os-label>Download KD Music</span></a>
+        <a class="btn btn--ghost btn--lg" href="https://github.com/sudu-mahaththaya/kdmusic/releases">All downloads</a>
+      </div>
+      <div class="platforms">
+        <a class="platform" data-os="windows" href="https://github.com/sudu-mahaththaya/kdmusic/releases/download/v0.4.8/kdmusic-setup-0.4.8.exe">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="3" y="3" width="8.2" height="8.2" rx="1"/><rect x="12.8" y="3" width="8.2" height="8.2" rx="1"/><rect x="3" y="12.8" width="8.2" height="8.2" rx="1"/><rect x="12.8" y="12.8" width="8.2" height="8.2" rx="1"/></svg>
+          <b>Windows</b>
+          <small>Setup exe · <span data-size="windows"></span></small>
+        </a>
+        <a class="platform" data-os="macos" href="https://github.com/sudu-mahaththaya/kdmusic/releases/download/v0.4.8/kdmusic-setup-0.4.8-macos-aarch64.dmg">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.7 12.8c0-2.4 2-3.6 2.1-3.7-1.1-1.7-2.9-1.9-3.5-2-1.5-.1-2.9.9-3.6.9-.8 0-2-.9-3.3-.9-1.7 0-3.3 1-4.1 2.5-1.8 3-.5 7.6 1.3 10.1.9 1.2 2 2.6 3.4 2.5 1.4-.1 1.9-.9 3.6-.9s2.2.9 3.7.9c1.5 0 2.5-1.4 3.4-2.6.9-1.3 1.3-2.6 1.3-2.7-.1 0-2.6-1-2.6-3.8zM14.2 5.6c.6-.8 1.1-1.9.9-3-1 .1-2.1.7-2.8 1.5-.6.7-1.2 1.9-1 3 1.1.1 2.2-.7 2.9-1.5z"/></svg>
+          <b>macOS</b>
+          <small>Apple silicon · <span data-size="macos"></span></small>
+        </a>
+        <a class="platform" data-os="linux" href="https://github.com/sudu-mahaththaya/kdmusic/releases">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7 9l3.2 3L7 15M12.5 15H17"/></svg>
+          <b>Linux</b>
+          <small>.deb · .rpm · Arch · AppImage</small>
+        </a>
+      </div>
+      <p class="dl__small">Windows ARM64 setup, Intel Mac disk image, portable zips and every older version are on the <a href="https://github.com/sudu-mahaththaya/kdmusic/releases">Releases page</a>. Windows not code-signed yet — SmartScreen? More info → Run anyway. macOS: drag to Applications, then right-click → Open the first time.</p>
+
+      <div class="build">
+        <div class="build__head"><span>Linux — one command</span><button type="button" class="copy" data-copy="#linux-cmd">Copy</button></div>
+        <pre id="linux-cmd"><span class="c-p">&gt;</span> curl -fsSL https://raw.githubusercontent.com/sudu-mahaththaya/kdmusic/main/linux/install.sh | sh</pre>
+        <p>Installs app + Jam relay in <code>~/.local/lib/kdmusic</code> with a menu entry and the blue logo; uninstall any time with <code>~/.local/lib/kdmusic/install.sh --uninstall</code>.</p>
+      </div>
+
+      <div class="build">
+        <div class="build__head"><span>Build from source</span><button type="button" class="copy" data-copy="#build-cmd">Copy</button></div>
+        <pre id="build-cmd"><span class="c-p">&gt;</span> git clone https://github.com/sudu-mahaththaya/kdmusic.git
+<span class="c-p">&gt;</span> cd kdmusic
+<span class="c-p">&gt;</span> cargo build --release --locked
+<span class="c-p">&gt;</span> cargo test --locked</pre>
+        <p>System libraries per platform are in the <a href="https://github.com/sudu-mahaththaya/kdmusic#readme">README</a>. The all-in-one pack (<code>./build-all.sh</code>) bundles the app and its Rust Jam relay.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===================== FAQ ===================== -->
+  <section class="section faq" id="faq" aria-labelledby="faq-h" style="padding-top:0">
+    <div class="section__head">
+      <p class="eyebrow">Questions</p>
+      <h2 id="faq-h">Before you press play</h2>
+    </div>
+    <div class="faq__list">
+      <details>
+        <summary>Is KD Music free?</summary>
+        <div class="faq__a"><p>Yes. KD Music is free and open source under the GPL-3.0 license, and every download on the Releases page is free.</p></div>
+      </details>
+      <details>
+        <summary>Does KD Music need a YouTube Music account?</summary>
+        <div class="faq__a"><p>No. Public browsing and playback work without signing in, and Listen Together rooms need no account at all. Sign in with your own YouTube Music account only if you want your library, playlists and likes.</p></div>
+      </details>
+      <details>
+        <summary>How does Listen Together work?</summary>
+        <div class="faq__a"><p>The host starts a party and shares a 6-letter code or link. Everyone hears the same song at the same moment, each streaming on their own device, with chat built in. The host is the King and can hand out Queen, DJ, Mod and VIP roles; anyone can show a Partner badge. Up to 16 people can join one party.</p></div>
+      </details>
+      <details>
+        <summary>Can I run my own Jam relay?</summary>
+        <div class="faq__a"><p>Yes. The all-in-one pack includes kdmusic-jam, a standalone Rust relay with no account and no cloud needed. Run it on a PC or small server and point KD Music at it with the YTM_JAM_SERVER environment variable.</p></div>
+      </details>
+      <details>
+        <summary>Which platforms does KD Music support?</summary>
+        <div class="faq__a"><p>Windows (x64 and ARM64), Linux (x86_64: one-command install, .deb, .rpm, Arch package, AppImage and portable tarball) and macOS (Apple silicon and Intel). Installed copies update themselves.</p></div>
+      </details>
+    </div>
+  </section>
 </main>
 
-<footer>
-  <p><span class="logo-name">KD Music</span> — created and maintained by <b>Sudu Mahaththaya</b>.</p>
-  <p>Based on <a href="https://github.com/grapedjuice/ytm-rs">ytm-rs</a> by grapedjuice and the ytm-rs contributors.
-  Licensed under <a href="https://github.com/sudu-mahaththaya/kdmusic/blob/main/LICENSE">GPL-3.0</a>.</p>
+<footer class="footer">
+  <div class="footer__inner">
+    <div class="footer__brand">
+      <img src="kdmusic.png" alt="" width="40" height="40" style="border-radius:10px">
+      <span><b>KD Music</b><span>Native YouTube Music for your desktop.</span></span>
+    </div>
+    <nav class="footer__links" aria-label="Footer">
+      <a href="https://github.com/sudu-mahaththaya/kdmusic">GitHub</a>
+      <a href="https://github.com/sudu-mahaththaya/kdmusic/releases">Releases</a>
+      <a href="jam/stats/">Party stats</a>
+      <a href="https://github.com/sudu-mahaththaya/kdmusic/blob/main/LICENSE">GPL-3.0 license</a>
+    </nav>
+    <p class="footer__fine">© 2026 Sudu Mahaththaya · KD Music is free and open source under the <a href="https://github.com/sudu-mahaththaya/kdmusic/blob/main/LICENSE">GPL-3.0 license</a>. Based on <a href="https://github.com/grapedjuice/ytm-rs">ytm-rs</a> by grapedjuice and its contributors.</p>
+  </div>
 </footer>
 
+<script src="vendor/lenis.min.js" defer></script>
+<script src="main.js" defer></script>
 </body>
 </html>
