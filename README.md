@@ -19,15 +19,20 @@ Based on the excellent [ytm-rs](https://github.com/grapedjuice/ytm-rs) by
 
 - **Native desktop app** — home, search, library, playlists, uploads,
   downloads, themes, animated backgrounds, Discord presence, scrobbling.
-- **Listen together (Jam)** — host a room, share the 6-letter code, and up to
-  16 people hear the same song at the same moment. The host controls guests
-  adding songs and playback.
-- **Room chat** — talk while you listen. The relay stamps who said what and
-  when, keeps the last 50 lines for late joiners, and unread lines count up
-  in the sidebar while you're on another page.
-- **Just two roles** — the host is the **King** 👑. With one tap in the
-  People list he can crown one special person as his **Queen** 💗 — a pink
-  heart badge in the People list and in chat.
+- **Listen together (Jam)** — host a party, share the 6-letter code, and up
+  to 16 people hear the same song at the same moment. Name the party, give
+  it a vibe, lock it, and set how the queue is kept in order. If the host's
+  connection drops, the party waits for them to come back — and hands the
+  crown to the longest-waiting guest if they don't.
+- **Room chat** — talk while you listen, with reactions, a pinned line and
+  slowmode. The relay stamps who said what and when, keeps the last 50
+  lines for late joiners, and unread lines count up in the sidebar while
+  you're on another page.
+- **Roles for the party** — the host is the **King** 👑. In the People list
+  he can crown a **Queen** 💗, hand the decks to a **DJ**, appoint a
+  **Mod** who can remove songs, mute and kick, or VIP someone past the
+  queue cap. Anyone can also show a **Partner** badge of their own — yours
+  to show or hide, with no powers attached.
 - **Fully Rust, easy to share** — the all-in-one pack below includes the app
   *and* its Jam relay (`kdmusic-jam`). No server account needed for music;
   for rooms with friends, run the included relay on a PC or small server and

@@ -347,23 +347,79 @@ async fn main() -> R {
         Ok::<_, Box<dyn std::error::Error>>(())
     }.await);
 
-    step!("host leaves -> earliest member promoted", async {
-        a.close(None).await?;
+    // A deliberate bye promotes at once; a dropped socket would wait out
+    // the host-migration grace instead.
+    let c_id = step!("host leaves -> earliest member promoted", async {
+        send(&mut a, json!({ "t": "bye" })).await?;
+        let mut carol = String::new();
         for ws in [&mut b, &mut c] {
             let m = expect(ws, "members").await?;
             check(m["host"] == b_id && m["members"].as_array().map(Vec::len) == Some(2), &m.to_string())?;
+            if let Some(found) = m["members"].as_array().and_then(|list| list.iter().find(|x| x["name"] == "Carol")) {
+                carol = found["id"].as_str().unwrap_or_default().to_owned();
+            }
+            // Promotion strips the new host's old role (B was Queen), and
+            // that roles frame follows the members one.
+            expect(ws, "roles").await?;
         }
+        Ok::<_, Box<dyn std::error::Error>>(carol)
+    }.await);
+
+    step!("party: dj gate, flair, party meta, react, transfer, mute, kick", async {
+        // B (host) crowns C as DJ; roles go to everyone.
+        send(&mut b, json!({ "t": "role", "id": c_id, "role": "dj" })).await?;
+        for ws in [&mut b, &mut c] {
+            let r = expect(ws, "roles").await?;
+            check(r["roles"][c_id.as_str()] == "dj", &r.to_string())?;
+        }
+        // C sets her own Partner flair; B sees it.
+        send(&mut c, json!({ "t": "flair", "flair": "partner" })).await?;
+        let f = expect(&mut b, "flairs").await?;
+        check(f["flairs"][c_id.as_str()] == "partner", &f.to_string())?;
+        // A reaction bursts to the room.
+        send(&mut c, json!({ "t": "react", "e": "🔥" })).await?;
+        let r = expect(&mut b, "react").await?;
+        check(r["e"] == "🔥" && r["from"] == c_id, &r.to_string())?;
+        // B names the party.
+        send(&mut b, json!({ "t": "party", "party": { "name": "Friday", "vibe": "hype", "locked": false, "max_members": 16, "slowmode": 0, "approval": false } })).await?;
+        let p = expect(&mut c, "party").await?;
+        check(p["party"]["name"] == "Friday" && p["party"]["vibe"] == "hype", &p.to_string())?;
+        // Control off again: a DJ's gated req still reaches the host.
+        send(&mut b, json!({ "t": "control", "on": false })).await?;
+        for ws in [&mut b, &mut c] {
+            expect(ws, "control").await?;
+        }
+        send(&mut c, json!({ "t": "req", "cmd": { "k": "skip" } })).await?;
+        let r = expect(&mut b, "req").await?;
+        check(r["cmd"]["k"] == "skip", &r.to_string())?;
+        // B hands the crown to C at the next epoch.
+        send(&mut b, json!({ "t": "transfer", "id": c_id })).await?;
+        for ws in [&mut b, &mut c] {
+            let m = expect(ws, "members").await?;
+            check(m["host"] == c_id, &m.to_string())?;
+        }
+        // C (host) mutes B: B is told, the room is told, B's chat is refused.
+        send(&mut c, json!({ "t": "mute", "id": b_id, "secs": 60 })).await?;
+        expect_error(&mut b, "denied").await?;
+        let mu = expect(&mut b, "muted").await?;
+        check(mu["id"] == b_id, &mu.to_string())?;
+        expect(&mut c, "muted").await?;
+        send(&mut b, json!({ "t": "chat", "id": "x1", "text": "hello?" })).await?;
+        expect_error(&mut b, "denied").await?;
+        // C kicks B: B gets `kicked` and the close; C sees a one-person room.
+        send(&mut c, json!({ "t": "kick", "id": b_id })).await?;
+        expect_error(&mut b, "kicked").await?;
+        expect_close(&mut b, 1000).await?;
+        let m = expect(&mut c, "members").await?;
+        check(m["members"].as_array().map(Vec::len) == Some(1), &m.to_string())?;
         Ok::<_, Box<dyn std::error::Error>>(())
     }.await);
 
     step!("end -> ended for everyone, room gone", async {
+        // C is the host now (transferred above); B was kicked.
         send(&mut c, json!({ "t": "end" })).await?;
-        expect_error(&mut c, "denied").await?;
-        send(&mut b, json!({ "t": "end" })).await?;
-        for ws in [&mut b, &mut c] {
-            expect(ws, "ended").await?;
-            expect_close(ws, 1000).await?;
-        }
+        expect(&mut c, "ended").await?;
+        expect_close(&mut c, 1000).await?;
         let mut late = connect(&code, false, "Late").await?;
         expect_error(&mut late, "not_found").await
     }.await);
@@ -383,6 +439,24 @@ async fn main() -> R {
         send(&mut again, json!({ "t": "end" })).await
     }.await);
 
+    step!("party: resume token rejoins on the same id", async {
+        let code2 = new_code();
+        let mut d = connect(&code2, true, "Dee").await?;
+        let w = expect(&mut d, "welcome").await?;
+        let (id, token) = (w["you"].clone(), w["resume"].clone());
+        check(token.as_str().map(|s| s.len()) == Some(24), &w.to_string())?;
+        // A dropped socket (not a bye) leaves a tombstone for the token.
+        d.close(None).await?;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let url = format!("{}/jam/{code2}?create=0&name=Dee&v=1&resume={}", base(), token.as_str().unwrap_or_default());
+        let mut again = connect_async(url).await?.0;
+        let w2 = expect(&mut again, "welcome").await?;
+        check(w2["you"] == id, &format!("same id after rejoin: {w2}"))?;
+        send(&mut again, json!({ "t": "end" })).await?;
+        expect(&mut again, "ended").await?;
+        Ok::<_, Box<dyn std::error::Error>>(())
+    }.await);
+
     step!("rate limit", async {
         let mut ws = connect(&new_code(), true, "Spammer").await?;
         expect(&mut ws, "welcome").await?;
@@ -395,6 +469,9 @@ async fn main() -> R {
 
     if base().starts_with("ws://") {
         step!("stats count rooms, joins and live listeners", async {
+            // Let the rate-limit room's dropped socket land server-side, so
+            // its session is in the baseline.
+            tokio::time::sleep(Duration::from_millis(500)).await;
             let before = stats().await?;
             let code = new_code();
             let mut h = connect(&code, true, "Host").await?;

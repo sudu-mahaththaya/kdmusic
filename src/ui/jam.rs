@@ -1,7 +1,7 @@
 //! Listen together: the page (start, join, the room), the host sending its playback
 //! to the room, and guests following it. The connection itself is `crate::jam`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -9,11 +9,11 @@ use std::time::{Duration, Instant};
 use egui::{Align2, RichText, Sense, Ui, pos2, vec2};
 
 use super::pages::{divider, page_title, section_label, setting_row, setting_row_wide, settings_card, toggle};
-use super::queue::Entry;
+use super::queue::{Entry, Repeat};
 use super::widgets::{icon_at, pill};
 use super::{Action, App, Page};
 use crate::audio::AudioCmd;
-use crate::jam::{CHAT_KEPT, ChatMessage, Cmd, Event, GuestCap, Jam, Member, QueueEntry, RoomState, Tick, ROLE_QUEEN};
+use crate::jam::{CHAT_KEPT, ChatMessage, Cmd, Event, GuestCap, Jam, Member, PartyMeta, QueueEntry, RoomState, Tick, WelcomeData, ROLE_DJ, ROLE_MOD, ROLE_QUEEN, ROLE_VIP, clean_party};
 use crate::model::{Target, Track};
 use crate::theme::{self, icon};
 
@@ -35,6 +35,63 @@ pub enum Order {
     ByListener,
 }
 
+/// One live reaction burst.
+struct Reaction {
+    name: String,
+    emoji: String,
+    at: Instant,
+}
+
+/// A guest's song request waiting for the host's approval.
+struct Pending {
+    from: String,
+    name: String,
+    track: Track,
+    next: bool,
+}
+
+/// Whether `role` may steer playback (DJ/Mod always may).
+pub fn role_can_control(role: Option<&str>, guests_may: bool) -> bool {
+    guests_may || matches!(role, Some(ROLE_DJ) | Some(ROLE_MOD))
+}
+
+/// Whether `role` skips the per-guest waiting cap.
+pub fn cap_exempt(role: Option<&str>) -> bool {
+    matches!(role, Some(ROLE_DJ) | Some(ROLE_MOD) | Some(ROLE_VIP))
+}
+
+fn order_str(order: Order) -> &'static str {
+    match order {
+        Order::Added => "added",
+        Order::ByListener => "by_listener",
+    }
+}
+
+fn order_parse(s: &str) -> Order {
+    if s == "by_listener" { Order::ByListener } else { Order::Added }
+}
+
+fn repeat_str(repeat: Repeat) -> &'static str {
+    match repeat {
+        Repeat::Off => "off",
+        Repeat::All => "all",
+        Repeat::One => "one",
+    }
+}
+
+fn repeat_parse(s: &str) -> Repeat {
+    match s {
+        "all" => Repeat::All,
+        "one" => Repeat::One,
+        _ => Repeat::Off,
+    }
+}
+
+/// Song-love counts by entry id, from who loved what.
+fn love_counts(voters: &HashMap<String, HashSet<String>>) -> HashMap<String, u32> {
+    voters.iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| (k.clone(), v.len() as u32)).collect()
+}
+
 #[derive(Default)]
 pub struct Session {
     conn: Option<Jam>,
@@ -50,8 +107,52 @@ pub struct Session {
     /// Songs one guest may have waiting: the host picks it, guests get it with the state.
     guest_waiting: GuestCap,
     members: Vec<Member>,
-    /// Special roles the host gave out, by member id (`dj`, `vip`).
+    /// Special roles the host gave out, by member id (`dj`, `mod`, `vip`, `queen`).
     roles: HashMap<String, String>,
+    /// Self-set flairs (`partner`), by member id.
+    flairs: HashMap<String, String>,
+    /// Party name/topic/vibe/limits, as the relay holds them.
+    party: PartyMeta,
+    /// Drafts for the party name/topic fields (sent on Apply).
+    party_name_draft: String,
+    party_topic_draft: String,
+    /// member id -> playing|paused|buffering.
+    presence: HashMap<String, String>,
+    /// The pinned chat line, if any.
+    pinned: Option<ChatMessage>,
+    /// The relay's host-change counter; stale-epoch states are ignored.
+    epoch: u64,
+    /// The host's socket is gone and the migration grace is running.
+    host_away: bool,
+    /// Show my Partner badge (saved; re-sent on every welcome).
+    pub partner: bool,
+    /// Recent reaction bursts, oldest first (ephemeral).
+    reactions: Vec<Reaction>,
+    /// member id -> muted-until (relay clock ms).
+    muted_until: HashMap<String, i64>,
+    /// Song loves by queue-entry id, from the host's state.
+    pub loves: HashMap<String, u32>,
+    /// Host: who loved which entry (the counts above derive from this).
+    love_voters: HashMap<String, HashSet<String>>,
+    /// Host: who voted to skip the entry in `skip_entry`.
+    skip_voters: HashSet<String>,
+    skip_entry: String,
+    /// Host: song requests waiting for approval (approval mode).
+    pending: Vec<Pending>,
+    /// Guest: paused here only; the party plays on without me until I rejoin.
+    detached: bool,
+    /// Last presence sent to the relay.
+    presence_sent: String,
+    /// Lobby preset chosen for the next room ("", chill, dj, karaoke, study).
+    preset: String,
+    /// The last state a guest saw, for adopting its host settings on promotion.
+    snap_order: Order,
+    snap_next: Option<String>,
+    snap_repeat: Repeat,
+    /// Member whose kick is awaiting confirm in the People list.
+    confirm_kick: Option<String>,
+    /// The last thing that changed in the party, in plain words, and when.
+    activity: Option<(String, Instant)>,
     /// Host: how the queue is kept in order.
     pub order: Order,
     /// Host: the latest Play next, which By listener leaves next.
@@ -107,6 +208,53 @@ impl Session {
         if let Some(conn) = &self.conn {
             conn.set_role(member, role);
         }
+    }
+
+    /// The role I was given, if any.
+    pub fn my_role(&self) -> Option<&str> {
+        self.role_of(&self.you)
+    }
+
+    pub fn is_mod(&self) -> bool {
+        self.my_role() == Some(ROLE_MOD)
+    }
+
+    pub fn is_host_or_mod(&self) -> bool {
+        self.is_host() || self.is_mod()
+    }
+
+    /// I may steer playback: host, guests allowed, or DJ/Mod.
+    pub fn can_control(&self) -> bool {
+        self.is_host() || role_can_control(self.my_role(), self.control)
+    }
+
+    /// The self-set flair this member shows, if any.
+    pub fn flair_of(&self, id: &str) -> Option<&str> {
+        self.flairs.get(id).map(String::as_str)
+    }
+
+    /// Show or hide my Partner badge (mine only, by protocol).
+    pub fn set_partner(&mut self, on: bool) {
+        self.partner = on;
+        self.send_flair();
+    }
+
+    fn send_flair(&self) {
+        if let Some(conn) = &self.conn {
+            conn.set_flair(self.partner);
+        }
+    }
+
+    /// Send the party settings as they stand (host/Mod; relay cleans them).
+    pub fn send_party(&self) {
+        if let Some(conn) = &self.conn {
+            conn.set_party(&clean_party(self.party.clone()));
+        }
+    }
+
+    /// Note the last change in the party, shown briefly under its name.
+    fn note_activity(&mut self, text: String) {
+        self.activity = Some((text, Instant::now()));
     }
 
     /// In a room someone else hosts: playback follows the host.
@@ -185,11 +333,57 @@ fn my_name(app: &App) -> String {
         .unwrap_or_else(|| crate::tr!("jam-guest").to_owned())
 }
 
-/// A new session, keeping what the page holds (the typed code, the name).
+/// A new session, keeping what the page holds (the typed code, the name,
+/// the Partner toggle and the lobby preset).
 fn fresh(app: &mut App, created: bool) {
     let code_input = std::mem::take(&mut app.jam.code_input);
     let name = std::mem::take(&mut app.jam.name);
-    app.jam = Session { created, code_input, name, queue: true, load_ms: 800, ..Default::default() };
+    let partner = app.jam.partner;
+    let preset = std::mem::take(&mut app.jam.preset);
+    app.jam = Session { created, code_input, name, partner, preset, queue: true, load_ms: 800, ..Default::default() };
+}
+
+/// The lobby preset's house rules, applied when a room starts. The preset is
+/// only a starting point: every setting stays changeable in the room.
+fn apply_preset(app: &mut App) {
+    match app.jam.preset.as_str() {
+        "dj" => {
+            app.jam.party.vibe = "hype".into();
+            app.jam.control = true;
+            app.jam.guest_waiting = GuestCap::songs(10);
+        }
+        "karaoke" => {
+            app.jam.party.vibe = "karaoke".into();
+            app.jam.order = Order::ByListener;
+        }
+        "study" => {
+            app.jam.party.vibe = "study".into();
+            app.jam.guest_waiting = GuestCap::songs(3);
+            app.jam.party.slowmode = 10;
+        }
+        "chill" => {
+            app.jam.party.vibe = "chill".into();
+        }
+        _ => {}
+    }
+}
+
+fn become_host(app: &mut App) {
+    // Adopt the room as it was last sent to us: queue order, Play-next and
+    // repeat travel in the state; the cap/control flags already came with it.
+    app.jam.order = app.jam.snap_order;
+    app.jam.next = app.jam.snap_next.clone();
+    app.queue.repeat = app.jam.snap_repeat;
+    app.jam.sent_sig = 0;
+    // Join the song where the old host had reached, then the state we send
+    // is from our own player, so everyone lands here.
+    if let Some((tick, at)) = app.jam.last.clone() {
+        let target = tick.position_at(at);
+        app.audio.send(AudioCmd::Seek(target));
+    }
+    app.queue.drop_explicit();
+    app.jam.note_activity(crate::tr!("jam-activity-you-host").to_owned());
+    app.toast(crate::tr!("jam-became-host"));
 }
 
 pub fn start(app: &mut App) {
@@ -199,6 +393,7 @@ pub fn start(app: &mut App) {
 fn start_with(app: &mut App, code: String) {
     leave(app);
     fresh(app, true);
+    apply_preset(app);
     app.jam.conn = Some(Jam::start(&app.backend, code, true, my_name(app)));
     // Guests get the host's exact upload: a song version standing in for a music video
     // goes back to the video, from the same point.
@@ -285,6 +480,26 @@ pub fn dev_script(app: &mut App, ctx: &egui::Context, now: f64) {
                     app.jam.guest_waiting = GuestCap::songs(n);
                 }
             }
+            a if a.starts_with("role=") => {
+                let role = &a[5..];
+                if let Some(id) = app.jam.members.iter().find(|m| m.id != app.jam.you).map(|m| m.id.clone()) {
+                    app.jam.set_role(&id, (role != "none").then_some(role));
+                }
+            }
+            "partner=on" => app.jam.set_partner(true),
+            "partner=off" => app.jam.set_partner(false),
+            "transfer" => {
+                if let Some(id) = app.jam.members.iter().find(|m| m.id != app.jam.you).map(|m| m.id.clone())
+                    && let Some(conn) = &app.jam.conn
+                {
+                    conn.transfer(&id);
+                }
+            }
+            a if a.starts_with("react=") => {
+                if let Some(conn) = &app.jam.conn {
+                    conn.react(&a[6..]);
+                }
+            }
             a if a.starts_with("chat=") => {
                 app.jam.chat_draft = a[5..].to_owned();
                 app.jam.send_draft();
@@ -329,9 +544,17 @@ pub fn tick(app: &mut App) {
     if !app.jam.welcomed || app.jam.reconnecting {
         return;
     }
+    // Presence: tell the room when my playback state changes (changes only).
+    let presence = if app.buffering { "buffering" } else if app.playing() { "playing" } else { "paused" };
+    if presence != app.jam.presence_sent {
+        app.jam.presence_sent = presence.to_owned();
+        if let Some(conn) = &app.jam.conn {
+            conn.presence(presence);
+        }
+    }
     if app.jam.is_host() {
         host_send(app);
-    } else {
+    } else if !app.jam.detached {
         guest_follow(app);
     }
 }
@@ -339,7 +562,8 @@ pub fn tick(app: &mut App) {
 fn on_event(app: &mut App, e: Event) {
     let s = &mut app.jam;
     match e {
-        Event::Welcome { you, host, control, queue, members, roles, chat } => {
+        Event::Welcome(welcome) => {
+            let WelcomeData { you, host, control, queue, members, roles, flairs, party, presence, pinned, epoch, host_away, chat } = *welcome;
             let rejoin = s.welcomed;
             s.welcomed = true;
             s.reconnecting = false;
@@ -350,50 +574,123 @@ fn on_event(app: &mut App, e: Event) {
             s.queue = queue;
             s.members = members;
             s.roles = roles;
+            s.flairs = flairs;
+            s.party_name_draft = party.name.clone();
+            s.party_topic_draft = party.topic.clone();
+            s.party = party;
+            s.presence = presence;
+            s.pinned = pinned;
+            s.epoch = epoch;
+            s.host_away = host_away;
+            s.detached = false;
             // The relay's history: what we already have (on a rejoin) is skipped.
             for m in chat {
                 s.push_chat(m);
             }
             // Send our state straight away when hosting.
             s.sent_sig = 0;
+            // My Partner badge is mine on every (re)join.
+            s.send_flair();
+            // A fresh host publishes the lobby preset's party settings once.
+            if !rejoin && s.created && s.is_host() {
+                s.send_party();
+            }
             if !rejoin && s.created {
                 app.toast(crate::tr!("jam-started"));
             } else if !rejoin {
                 app.toast(crate::tr!("jam-joined"));
             }
         }
-        Event::Members { host, members } => {
+        Event::Members { host, members, epoch, host_away } => {
             let promoted = s.you != s.host && host == s.you;
             s.host = host;
             s.members = members;
+            s.epoch = epoch.max(s.epoch);
+            s.host_away = host_away;
             if promoted {
-                s.sent_sig = 0;
-                // The queue is ours now: hidden explicit songs leave it.
-                app.queue.drop_explicit();
-                app.toast(crate::tr!("jam-became-host"));
+                become_host(app);
             }
         }
         Event::Roles { roles } => {
+            let before = s.my_role().map(str::to_owned);
+            let after = roles.get(&s.you).cloned();
             s.roles = roles;
+            if before != after
+                && let Some(role) = after.as_deref()
+            {
+                s.note_activity(crate::tr!("jam-activity-you-role", role = role_label(Some(role)).as_str()));
+            }
+        }
+        Event::Flairs { flairs } => {
+            s.flairs = flairs;
+        }
+        Event::Party { party } => {
+            let renamed = party.name != s.party.name && !party.name.is_empty();
+            let new_name = party.name.clone();
+            s.party_name_draft = party.name.clone();
+            s.party_topic_draft = party.topic.clone();
+            s.party = party;
+            if renamed {
+                s.note_activity(crate::tr!("jam-activity-party-renamed", name = new_name.as_str()));
+            }
+        }
+        Event::Presence { id, state } => {
+            s.presence.insert(id, state);
+        }
+        Event::React { name, emoji, .. } => {
+            s.reactions.push(Reaction { name, emoji, at: Instant::now() });
+            let excess = s.reactions.len().saturating_sub(24);
+            if excess > 0 {
+                s.reactions.drain(..excess);
+            }
+        }
+        Event::Muted { id, until } => {
+            let mine = id == s.you;
+            s.muted_until.insert(id, until);
+            if mine {
+                app.toast(crate::tr!("jam-you-muted"));
+            }
+        }
+        Event::ChatClear => {
+            s.chat.clear();
+            s.chat_unread = 0;
+            s.pinned = None;
+        }
+        Event::Pin(msg) => {
+            s.pinned = msg;
         }
         Event::Control { on, queue } => {
             s.control = on;
             s.queue = queue;
         }
-        Event::State(state, at) => {
+        Event::State(state, at, epoch) => {
+            if epoch > 0 && epoch < s.epoch {
+                return;
+            }
+            s.epoch = epoch.max(s.epoch);
             if s.is_host() {
                 return;
             }
-            // Kept if we become host, so the room's cap stays as it was.
+            // Kept if we become host, so the room stays as it was hosted.
             s.guest_waiting = state.guest_waiting;
+            s.snap_order = order_parse(&state.order);
+            s.snap_next = state.next_entry.clone();
+            s.snap_repeat = repeat_parse(&state.repeat_mode);
+            s.loves = state.loves.clone();
             apply_state(app, state, at);
         }
-        Event::Tick(t, at) => {
+        Event::Tick(t, at, epoch) => {
+            if epoch > 0 && epoch < s.epoch {
+                return;
+            }
+            s.epoch = epoch.max(s.epoch);
             if s.is_host() {
                 return;
             }
             app.jam.last = Some((t, at));
-            sync(app);
+            if !app.jam.detached {
+                sync(app);
+            }
         }
         Event::Req { from, name, cmd } => {
             log::info!("jam: {name} asks {cmd:?}");
@@ -449,6 +746,13 @@ fn host_tick(app: &App) -> (std::ops::Range<usize>, Tick, u64) {
     playing.hash(&mut h);
     app.generation.hash(&mut h);
     app.jam.guest_waiting.hash(&mut h);
+    // Migration continuity and loves travel with the state, so they take
+    // part in its signature too.
+    order_str(app.jam.order).hash(&mut h);
+    app.jam.next.hash(&mut h);
+    repeat_str(app.queue.repeat).hash(&mut h);
+    app.jam.love_voters.len().hash(&mut h);
+    app.jam.love_voters.values().map(|v| v.len()).sum::<usize>().hash(&mut h);
     (from..to, Tick { vid, pos: pos.as_millis() as u64, playing }, h.finish() | 1)
 }
 
@@ -461,7 +765,8 @@ fn host_state(rows: &[Entry], index: usize, tick: &Tick, guest_waiting: GuestCap
     } else {
         Vec::new()
     };
-    RoomState { queue, index, by, owner, entries, vid: tick.vid.clone(), pos: tick.pos, playing: tick.playing, guest_waiting }
+    // The migration/love fields are filled by `host_send`, which owns the session.
+    RoomState { queue, index, by, owner, entries, vid: tick.vid.clone(), pos: tick.pos, playing: tick.playing, guest_waiting, order: String::new(), next_entry: None, repeat_mode: String::new(), loves: HashMap::new() }
 }
 
 fn host_send(app: &mut App) {
@@ -472,7 +777,12 @@ fn host_send(app: &mut App) {
     }
     let state = (sig != app.jam.sent_sig).then(|| {
         let index = app.queue.index.unwrap_or(0) - range.start;
-        host_state(app.queue.entries.get(range).unwrap_or_default(), index, &tick, app.jam.guest_waiting)
+        let mut state = host_state(app.queue.entries.get(range).unwrap_or_default(), index, &tick, app.jam.guest_waiting);
+        state.order = order_str(app.jam.order).to_owned();
+        state.next_entry = app.jam.next.clone();
+        state.repeat_mode = repeat_str(app.queue.repeat).to_owned();
+        state.loves = love_counts(&app.jam.love_voters);
+        state
     });
     let s = &mut app.jam;
     let Some(conn) = &s.conn else { return };
@@ -524,18 +834,73 @@ fn owned_count(entries: &[Entry], member: &str) -> usize {
     entries.iter().filter(|e| e.jam.as_ref().is_some_and(|j| j.owner == member)).count()
 }
 
+/// Host: put a guest's song in the queue (also used for approved requests).
+fn insert_guest_add(app: &mut App, from: String, name: String, track: Track, next: bool) {
+    if next {
+        app.toast(crate::tr!("jam-guest-queued-next", name = name.as_str(), title = track.title.as_str()));
+        let jam = QueueEntry::new(from, Some(name));
+        app.jam.next = Some(jam.id.clone());
+        if app.queue.play_next(Entry::new(track, Some(jam))) {
+            app.play_current();
+        } else {
+            app.prefetch_next();
+        }
+        reorder(app);
+        return;
+    }
+    app.toast(crate::tr!("jam-guest-added", name = name.as_str(), title = track.title.as_str()));
+    let entry = Entry::new(track, Some(QueueEntry::new(from, Some(name))));
+    let Some(i) = app.queue.index else {
+        app.queue.enqueue(entry);
+        app.play_current();
+        return;
+    };
+    // After the current song and the other songs people added, ahead of autoplay. In
+    // By listener at the end, after their other songs, for the turns to place it.
+    let mut at = if app.jam.order == Order::ByListener { app.queue.entries.len() } else { i + 1 };
+    while app.queue.entries.get(at).is_some_and(|e| e.jam.is_some()) {
+        at += 1;
+    }
+    app.queue.insert_at(at, entry);
+    app.prefetch_next();
+    reorder(app);
+}
+
 fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
     if !app.jam.is_host() {
         return;
     }
+    let sender_role = app.jam.role_of(&from).map(str::to_owned);
+    // Playback steering: the relay gates this too, and the host (the queue's
+    // authority) checks again — a role the relay granted is re-verified here.
+    if matches!(cmd, Cmd::Toggle | Cmd::Skip | Cmd::Prev | Cmd::Seek { .. } | Cmd::Jump { .. })
+        && from != app.jam.you
+        && !role_can_control(sender_role.as_deref(), app.jam.control)
+    {
+        return;
+    }
     if let Cmd::Add { track } | Cmd::Next { track } = &cmd {
+        if track.id.is_empty() {
+            return;
+        }
         // The host's setting decides what the jam plays.
         if app.hide_explicit && track.explicit {
             app.toast(crate::tr!("jam-explicit-skipped", name = name.as_str()));
             return;
         }
+        // Approval mode: regular guests' requests wait for the host's tap.
+        if app.jam.party.approval
+            && from != app.jam.you
+            && !matches!(sender_role.as_deref(), Some(ROLE_DJ) | Some(ROLE_MOD))
+        {
+            app.jam.pending.push(Pending { from: from.clone(), name: name.clone(), track: track.clone(), next: matches!(cmd, Cmd::Next { .. }) });
+            app.toast(crate::tr!("jam-request-waiting", name = name.as_str(), title = track.title.as_str()));
+            return;
+        }
         // Their app checks this too; two adds can cross the latest state, though.
+        // DJ/Mod/VIP skip the cap.
         if from != app.jam.you
+            && !cap_exempt(sender_role.as_deref())
             && let Some(cap) = cap_reached(upcoming(app), &from, app.jam.guest_waiting)
         {
             log::info!("jam: {name} already has {cap} songs waiting");
@@ -543,36 +908,8 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
         }
     }
     match cmd {
-        Cmd::Add { track } | Cmd::Next { track } if track.id.is_empty() => {}
-        Cmd::Add { track } => {
-            app.toast(crate::tr!("jam-guest-added", name = name.as_str(), title = track.title.as_str()));
-            let entry = Entry::new(track, Some(QueueEntry::new(from, Some(name))));
-            let Some(i) = app.queue.index else {
-                app.queue.enqueue(entry);
-                app.play_current();
-                return;
-            };
-            // After the current song and the other songs people added, ahead of autoplay. In
-            // By listener at the end, after their other songs, for the turns to place it.
-            let mut at = if app.jam.order == Order::ByListener { app.queue.entries.len() } else { i + 1 };
-            while app.queue.entries.get(at).is_some_and(|e| e.jam.is_some()) {
-                at += 1;
-            }
-            app.queue.insert_at(at, entry);
-            app.prefetch_next();
-            reorder(app);
-        }
-        Cmd::Next { track } => {
-            app.toast(crate::tr!("jam-guest-queued-next", name = name.as_str(), title = track.title.as_str()));
-            let jam = QueueEntry::new(from, Some(name));
-            app.jam.next = Some(jam.id.clone());
-            if app.queue.play_next(Entry::new(track, Some(jam))) {
-                app.play_current();
-            } else {
-                app.prefetch_next();
-            }
-            reorder(app);
-        }
+        Cmd::Add { track } => insert_guest_add(app, from, name, track, false),
+        Cmd::Next { track } => insert_guest_add(app, from, name, track, true),
         // The server only passes these on while guests may control playback.
         Cmd::Toggle => app.toggle(),
         Cmd::Skip => app.next(),
@@ -585,6 +922,81 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
                 app.play_current();
             }
         }
+        Cmd::Remove { entry } => {
+            let Some(pos) = app.queue.entries.iter().position(|e| e.jam_id() == Some(entry.as_str())) else { return };
+            if Some(pos) == app.queue.index {
+                return;
+            }
+            let owner = app.queue.entries[pos].jam.as_ref().map(|j| j.owner.clone());
+            if from != app.jam.you && sender_role.as_deref() != Some(ROLE_MOD) && owner.as_deref() != Some(from.as_str()) {
+                return;
+            }
+            let title = app.queue.entries[pos].track.title.clone();
+            app.queue.remove(pos);
+            app.jam.love_voters.remove(&entry);
+            if app.jam.next.as_deref() == Some(entry.as_str()) {
+                app.jam.next = None;
+            }
+            app.toast(crate::tr!("jam-removed-song", name = name.as_str(), title = title.as_str()));
+            app.prefetch_next();
+        }
+        Cmd::Move { entry, after } => {
+            let Some(pos) = app.queue.entries.iter().position(|e| e.jam_id() == Some(entry.as_str())) else { return };
+            let cur = app.queue.index.unwrap_or(0);
+            if pos <= cur {
+                return;
+            }
+            let owner = app.queue.entries[pos].jam.as_ref().map(|j| j.owner.clone());
+            if from != app.jam.you && sender_role.as_deref() != Some(ROLE_MOD) && owner.as_deref() != Some(from.as_str()) {
+                return;
+            }
+            let moved = app.queue.entries.remove(pos);
+            app.queue.sel.clear();
+            let at = match &after {
+                Some(a) => app.queue.entries.iter().position(|e| e.jam_id() == Some(a.as_str())).map(|p| p + 1).unwrap_or(cur + 1),
+                None => cur + 1,
+            };
+            let at = at.min(app.queue.entries.len());
+            app.queue.entries.insert(at, moved);
+            app.prefetch_next();
+            reorder(app);
+        }
+        Cmd::Love { entry } => {
+            if app.queue.entries.iter().any(|e| e.jam_id() == Some(entry.as_str())) {
+                let voters = app.jam.love_voters.entry(entry).or_default();
+                if !voters.remove(&from) {
+                    voters.insert(from);
+                }
+            }
+        }
+        Cmd::VoteSkip => {
+            let key = app
+                .queue
+                .current_entry()
+                .and_then(|e| e.jam_id().map(str::to_owned))
+                .unwrap_or_else(|| app.current().map(|t| t.id.clone()).unwrap_or_default());
+            if app.jam.skip_entry != key {
+                app.jam.skip_entry = key;
+                app.jam.skip_voters.clear();
+            }
+            if from == app.jam.you {
+                return;
+            }
+            app.jam.skip_voters.insert(from);
+            let nonhost = app.jam.members.iter().filter(|m| m.id != app.jam.you).count();
+            if app.jam.skip_voters.len() >= 2 && app.jam.skip_voters.len() * 2 > nonhost {
+                app.jam.skip_voters.clear();
+                app.next();
+            }
+        }
+    }
+}
+
+/// Host: approve the pending request at `idx` (it joins the queue as usual).
+fn approve_pending(app: &mut App, idx: usize) {
+    if idx < app.jam.pending.len() {
+        let p = app.jam.pending.remove(idx);
+        insert_guest_add(app, p.from, p.name, p.track, p.next);
     }
 }
 
@@ -801,7 +1213,9 @@ fn apply_state(app: &mut App, state: RoomState, at: Instant) {
     app.queue.index = Some(state.index.min(state.queue.len() - 1));
     app.queue.entries = room_entries(state);
     app.jam.last = Some((tick, at));
-    sync(app);
+    if !app.jam.detached {
+        sync(app);
+    }
 }
 
 fn room_entries(state: RoomState) -> Vec<Entry> {
@@ -891,20 +1305,40 @@ fn guest_follow(app: &mut App) {
 
 /// Ask the host to do something (as a guest).
 pub fn request(app: &mut App, cmd: Cmd) {
-    if cmd.is_control() && !app.jam.control {
+    let role = app.jam.my_role().map(str::to_owned);
+    if cmd.is_control() && !app.jam.can_control() {
         app.toast(crate::tr!("jam-host-only-playback"));
         return;
     }
-    if !cmd.is_control() && !app.jam.queue {
+    if matches!(cmd, Cmd::Add { .. } | Cmd::Next { .. }) && !app.jam.queue && !app.jam.is_host() {
         app.toast(crate::tr!("jam-adding-off"));
         return;
+    }
+    // Removing/moving: my own songs, or any song as Mod (host checks again).
+    let queue_entry = match &cmd {
+        Cmd::Remove { entry } | Cmd::Move { entry, .. } => Some(entry.clone()),
+        _ => None,
+    };
+    if let Some(entry) = &queue_entry {
+        let owner = app
+            .queue
+            .entries
+            .iter()
+            .find(|e| e.jam_id() == Some(entry.as_str()))
+            .and_then(|e| e.jam.as_ref())
+            .map(|j| j.owner.clone());
+        if !app.jam.is_host_or_mod() && owner.as_deref() != Some(app.jam.you.as_str()) {
+            app.toast(crate::tr!("jam-mod-only-queue"));
+            return;
+        }
     }
     if let Cmd::Add { track } | Cmd::Next { track } = &cmd
         && app.explicit_hidden(track)
     {
         return;
     }
-    if !cmd.is_control()
+    if matches!(cmd, Cmd::Add { .. } | Cmd::Next { .. })
+        && !cap_exempt(role.as_deref())
         && let Some(cap) = cap_reached(upcoming(app), &app.jam.you, app.jam.guest_waiting)
     {
         log::info!("jam: {cap} songs already waiting");
@@ -912,8 +1346,13 @@ pub fn request(app: &mut App, cmd: Cmd) {
         return;
     }
     match &cmd {
-        Cmd::Add { .. } => app.toast(crate::tr!("jam-added")),
+        Cmd::Add { .. } => app.toast(if app.jam.party.approval && !app.jam.is_host_or_mod() && !matches!(role.as_deref(), Some(ROLE_DJ)) {
+            crate::tr!("jam-request-sent")
+        } else {
+            crate::tr!("jam-added")
+        }),
         Cmd::Next { .. } => app.toast(crate::tr!("jam-next")),
+        Cmd::VoteSkip => app.toast(crate::tr!("jam-vote-skip-sent")),
         _ => {}
     }
     if let Some(c) = &app.jam.conn {
@@ -938,7 +1377,17 @@ pub fn guest_action(app: &mut App, a: Action) -> Option<Action> {
         Action::PlayNext(t) => request(app, Cmd::Next { track: t }),
         Action::PlayCollection(..) | Action::QueueCollection(..) | Action::Shuffle(_) => app.toast(crate::tr!("jam-add-one")),
         Action::QueueJump(i) => request(app, Cmd::Jump { index: i }),
-        Action::QueueRemove(_) | Action::QueueNext(_) => app.toast(crate::tr!("jam-host-only-queue")),
+        Action::QueueRemove(i) => match app.queue.entries.get(i).and_then(|e| e.jam_id().map(str::to_owned)) {
+            Some(entry) => request(app, Cmd::Remove { entry }),
+            None => app.toast(crate::tr!("jam-host-only-queue")),
+        },
+        Action::QueueNext(i) => match app.queue.entries.get(i).and_then(|e| e.jam_id().map(str::to_owned)) {
+            Some(entry) => {
+                let after = app.queue.current_entry().and_then(|e| e.jam_id().map(str::to_owned));
+                request(app, Cmd::Move { entry, after });
+            }
+            None => app.toast(crate::tr!("jam-host-only-queue")),
+        },
         Action::QueueClear => app.toast(crate::tr!("jam-host-only-queue")),
         Action::QueueMove { .. } => app.toast(crate::tr!("jam-host-only-queue")),
         Action::Seek(secs) => request(app, Cmd::Seek { pos: (secs.max(0.0) * 1000.0) as u64 }),
@@ -990,6 +1439,23 @@ fn lobby(app: &mut App, ui: &mut Ui) {
                     .align(egui::Align2::LEFT_CENTER)
                     .desired_width(inner.width()),
             );
+        });
+        divider(ui);
+        setting_row(ui, crate::tr!("jam-partner-badge"), Some(crate::tr!("jam-partner-desc")), |ui| {
+            toggle(ui, &mut app.jam.partner, crate::tr!("jam-partner-badge"));
+        });
+        divider(ui);
+        setting_row(ui, crate::tr!("jam-party-style"), Some(crate::tr!("jam-party-style-desc")), |ui| {
+            for (id, label) in [
+                ("chill", crate::tr!("jam-preset-chill")),
+                ("dj", crate::tr!("jam-preset-dj")),
+                ("karaoke", crate::tr!("jam-preset-karaoke")),
+                ("study", crate::tr!("jam-preset-study")),
+            ] {
+                if super::widgets::chip(ui, label, app.jam.preset == id).clicked() {
+                    app.jam.preset = if app.jam.preset == id { String::new() } else { id.to_owned() };
+                }
+            }
         });
         divider(ui);
         setting_row(ui, crate::tr!("jam-host-session"), Some(crate::tr!("jam-host-desc")), |ui| {
@@ -1047,9 +1513,40 @@ fn room(app: &mut App, ui: &mut Ui) {
     } else {
         None
     };
+    // A guest's sync state, for the little "in sync" note under the code.
+    let in_sync = !host
+        && app.jam.last.as_ref().is_some_and(|(tick, at)| {
+            tick.playing
+                && app.current_id() == Some(tick.vid.as_str())
+                && (app.audio.status.position_smooth().as_millis() as i64 - tick.position_at(*at).as_millis() as i64).unsigned_abs() <= MAX_DRIFT.as_millis() as u64
+        });
     settings_card(ui, |ui| {
         ui.add_space(16.0);
         dim(ui, if host { crate::tr!("jam-share-code") } else { crate::tr!("jam-you-joined") });
+        if !app.jam.party.name.is_empty() {
+            ui.add_space(4.0);
+            let name_color = if app.jam.party.vibe.is_empty() { theme::text() } else { vibe_color(&app.jam.party.vibe) };
+            ui.label(RichText::new(&app.jam.party.name).font(theme::semibold(20.0)).color(name_color));
+        }
+        if !app.jam.party.topic.is_empty() {
+            dim(ui, &app.jam.party.topic);
+        }
+        if !app.jam.party.vibe.is_empty() {
+            dim(ui, &vibe_label(&app.jam.party.vibe));
+        }
+        if let Some((text, at)) = &app.jam.activity
+            && at.elapsed() < Duration::from_secs(45)
+        {
+            dim(ui, text);
+        }
+        if app.jam.host_away {
+            ui.add_space(4.0);
+            ui.label(RichText::new(crate::tr!("jam-host-reconnecting")).font(theme::semibold(13.5)).color(egui::Color32::from_rgb(250, 204, 21)));
+        }
+        if in_sync {
+            ui.add_space(4.0);
+            dim(ui, crate::tr!("jam-in-sync"));
+        }
         ui.add_space(6.0);
         let spaced: String = code.chars().map(|c| c.to_string()).collect::<Vec<_>>().join(" ");
         ui.label(RichText::new(spaced).font(theme::bold(40.0)).color(theme::text()));
@@ -1074,12 +1571,57 @@ fn room(app: &mut App, ui: &mut Ui) {
         ui.add_space(16.0);
     });
 
+    // Now playing, assembled only when something is playing.
+    if let Some(cur) = app.queue.current_entry() {
+        let (title, by, entry_id, loves) = (
+            cur.track.title.clone(),
+            cur.jam.as_ref().and_then(|j| j.by.clone()).unwrap_or_default(),
+            cur.jam_id().map(str::to_owned),
+            cur.jam_id().and_then(|id| app.jam.loves.get(id).copied()).unwrap_or(0),
+        );
+        section_label(ui, crate::tr!("jam-now-playing"), None);
+        settings_card(ui, |ui| {
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                let (rect, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
+                icon_at(ui, rect.center(), icon::MUSIC, 15.0, app.accent);
+                ui.label(RichText::new(&title).font(theme::semibold(14.5)).color(theme::text()));
+                if !by.is_empty() {
+                    dim(ui, &crate::tr!("player-added-by", name = by.as_str()));
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if !host
+                        && pill(ui, crate::tr!("jam-vote-skip-button"), None, false).clicked()
+                    {
+                        request(app, Cmd::VoteSkip);
+                    }
+                    if !host {
+                        ui.add_space(8.0);
+                    }
+                    if let Some(entry) = &entry_id
+                        && pill(ui, &format!("\u{2665} {loves}"), Some(icon::HEART), loves > 0).clicked()
+                    {
+                        request(app, Cmd::Love { entry: entry.clone() });
+                    }
+                });
+            });
+            ui.add_space(6.0);
+        });
+    }
+
     // Chat first: it's what the room is for while a song plays. The host's
     // playback settings follow it.
     chat_section(app, ui);
 
     section_label(ui, crate::tr!("settings-playback"), None);
     settings_card(ui, |ui| {
+        let mut partner = app.jam.partner;
+        setting_row(ui, crate::tr!("jam-partner-badge"), Some(crate::tr!("jam-partner-desc")), |ui| {
+            if toggle(ui, &mut partner, crate::tr!("jam-partner-badge")).changed() {
+                app.jam.set_partner(partner);
+            }
+        });
+        divider(ui);
         if host {
             let (mut queue, mut on) = (app.jam.queue, app.jam.control);
             setting_row(ui, crate::tr!("jam-allow-add"), Some(crate::tr!("jam-allow-add-desc")), |ui| {
@@ -1097,6 +1639,24 @@ fn room(app: &mut App, ui: &mut Ui) {
                     set_control(app, on, queue);
                 }
             });
+            divider(ui);
+            let mut locked = app.jam.party.locked;
+            setting_row(ui, crate::tr!("jam-party-locked-toggle"), Some(crate::tr!("jam-party-locked-desc")), |ui| {
+                if toggle(ui, &mut locked, crate::tr!("jam-party-locked-toggle")).changed() {
+                    app.jam.party.locked = locked;
+                    app.jam.send_party();
+                }
+            });
+            divider(ui);
+            let mut approval = app.jam.party.approval;
+            setting_row(ui, crate::tr!("jam-request-approval"), Some(crate::tr!("jam-request-approval-desc")), |ui| {
+                if toggle(ui, &mut approval, crate::tr!("jam-request-approval")).changed() {
+                    app.jam.party.approval = approval;
+                    app.jam.send_party();
+                }
+            });
+            divider(ui);
+            slowmode_row(app, ui);
         } else {
             let desc = match (app.jam.queue, app.jam.control) {
                 (true, true) => crate::tr!("jam-guest-can-do-both"),
@@ -1105,6 +1665,22 @@ fn room(app: &mut App, ui: &mut Ui) {
                 (false, false) => crate::tr!("jam-host-controls"),
             };
             setting_row(ui, crate::tr!("jam-follow-host"), Some(desc), |_| {});
+            divider(ui);
+            let (title, desc, label) = if app.jam.detached {
+                (crate::tr!("jam-detached-title"), crate::tr!("jam-detached-desc"), crate::tr!("jam-rejoin-party"))
+            } else {
+                (crate::tr!("jam-pause-for-me"), crate::tr!("jam-pause-for-me-desc"), crate::tr!("jam-pause-for-me-button"))
+            };
+            setting_row(ui, title, Some(desc), |ui| {
+                if pill(ui, label, None, false).clicked() {
+                    app.jam.detached = !app.jam.detached;
+                    if app.jam.detached {
+                        app.audio.send(AudioCmd::Pause);
+                    } else {
+                        sync(app);
+                    }
+                }
+            });
         }
         divider(ui);
         let (title, desc, label) = if host {
@@ -1119,17 +1695,147 @@ fn room(app: &mut App, ui: &mut Ui) {
         });
     });
 
+    if app.jam.is_host_or_mod() {
+        section_label(ui, crate::tr!("jam-party-settings"), None);
+        settings_card(ui, |ui| {
+            // Full-width rows: at narrow widths, a field plus a button in a
+            // setting row overlap. The fields apply when they lose focus.
+            ui.label(RichText::new(crate::tr!("jam-party-name")).font(theme::semibold(14.0)).color(theme::text()));
+            dim(ui, crate::tr!("jam-party-name-desc"));
+            ui.add_space(4.0);
+            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::hover());
+            ui.painter().rect_filled(rect, theme::corner(10.0), theme::glass(0.08));
+            let inner = rect.shrink2(vec2(12.0, 4.0));
+            let edit = ui.put(
+                inner,
+                egui::TextEdit::singleline(&mut app.jam.party_name_draft)
+                    .hint_text(RichText::new(crate::tr!("jam-party-name-hint")).color(theme::text_faint()))
+                    .font(theme::regular(14.0))
+                    .char_limit(32)
+                    .frame(egui::Frame::NONE)
+                    .align(egui::Align2::LEFT_CENTER)
+                    .desired_width(inner.width()),
+            );
+            if edit.lost_focus() {
+                let name = app.jam.party_name_draft.trim().to_owned();
+                if name != app.jam.party.name {
+                    app.jam.party.name = name;
+                    app.jam.send_party();
+                }
+            }
+            ui.add_space(10.0);
+            divider(ui);
+            ui.add_space(10.0);
+            ui.label(RichText::new(crate::tr!("jam-party-topic")).font(theme::semibold(14.0)).color(theme::text()));
+            dim(ui, crate::tr!("jam-party-topic-desc"));
+            ui.add_space(4.0);
+            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::hover());
+            ui.painter().rect_filled(rect, theme::corner(10.0), theme::glass(0.08));
+            let inner = rect.shrink2(vec2(12.0, 4.0));
+            let edit = ui.put(
+                inner,
+                egui::TextEdit::singleline(&mut app.jam.party_topic_draft)
+                    .hint_text(RichText::new(crate::tr!("jam-party-topic-hint")).color(theme::text_faint()))
+                    .font(theme::regular(14.0))
+                    .char_limit(80)
+                    .frame(egui::Frame::NONE)
+                    .align(egui::Align2::LEFT_CENTER)
+                    .desired_width(inner.width()),
+            );
+            if edit.lost_focus() {
+                let topic = app.jam.party_topic_draft.trim().to_owned();
+                if topic != app.jam.party.topic {
+                    app.jam.party.topic = topic;
+                    app.jam.send_party();
+                }
+            }
+            ui.add_space(10.0);
+            divider(ui);
+            ui.add_space(10.0);
+            ui.label(RichText::new(crate::tr!("jam-party-vibe")).font(theme::semibold(14.0)).color(theme::text()));
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                for vibe in ["", "chill", "hype", "karaoke", "study", "workout"] {
+                    let label = if vibe.is_empty() { crate::tr!("jam-vibe-off").to_owned() } else { vibe_label(vibe) };
+                    if super::widgets::chip(ui, &label, app.jam.party.vibe == vibe).clicked() {
+                        app.jam.party.vibe = vibe.to_owned();
+                        app.jam.send_party();
+                    }
+                }
+            });
+            ui.add_space(10.0);
+            divider(ui);
+            ui.add_space(10.0);
+            ui.label(RichText::new(crate::tr!("jam-party-max")).font(theme::semibold(14.0)).color(theme::text()));
+            dim(ui, crate::tr!("jam-party-max-desc"));
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                for max in [4_u32, 8, 12, 16] {
+                    if super::widgets::chip(ui, &max.to_string(), app.jam.party.max_members == max).clicked() {
+                        app.jam.party.max_members = max;
+                        app.jam.send_party();
+                    }
+                }
+            });
+            ui.add_space(6.0);
+        });
+    }
+
+    if app.jam.is_host() && !app.jam.pending.is_empty() {
+        section_label(ui, crate::tr!("jam-requests"), Some(&crate::tr!("jam-requests-count", count = app.jam.pending.len())));
+        settings_card(ui, |ui| {
+            ui.add_space(6.0);
+            let snapshot: Vec<(String, String, String)> = app
+                .jam
+                .pending
+                .iter()
+                .map(|p| (p.name.clone(), p.track.title.clone(), if p.next { crate::tr!("jam-request-next").to_owned() } else { crate::tr!("jam-request-queue").to_owned() }))
+                .collect();
+            let mut acted = false;
+            for (idx, (name, title, kind)) in snapshot.iter().enumerate() {
+                if acted {
+                    break;
+                }
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(format!("{name} — {title}")).font(theme::semibold(13.5)).color(theme::text()));
+                    dim(ui, kind);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if pill(ui, crate::tr!("jam-request-deny"), None, false).clicked() {
+                            app.jam.pending.remove(idx);
+                            app.toast(crate::tr!("jam-request-denied", name = name.as_str()));
+                            acted = true;
+                        }
+                        ui.add_space(8.0);
+                        if pill(ui, crate::tr!("jam-request-approve"), None, true).clicked() {
+                            approve_pending(app, idx);
+                            acted = true;
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+            }
+            ui.add_space(4.0);
+        });
+    }
+
     let n = app.jam.members.len();
     section_label(ui, crate::tr!("jam-people"), Some(&crate::tr!("jam-listening-count", count = n)));
     if app.jam.is_host() {
         dim(ui, crate::tr!("jam-roles-desc"));
+    } else if app.jam.is_mod() {
+        dim(ui, crate::tr!("jam-mod-desc"));
     }
     settings_card(ui, |ui| {
         ui.add_space(6.0);
+        let now_ms = crate::unix_ms() as i64;
+        let viewer_host = app.jam.is_host();
+        let viewer_mod = app.jam.is_mod();
         for m in &app.jam.members {
-            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
+            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::hover());
+            let top = rect.top();
             let is_host = m.id == app.jam.host;
             let role = app.jam.role_of(&m.id);
+            let is_partner = app.jam.flair_of(&m.id) == Some(crate::jam::FLAIR_PARTNER);
             let (glyph, color) = if is_host {
                 (icon::CROWN, app.accent)
             } else if let Some(badge) = role_badge(role) {
@@ -1137,53 +1843,268 @@ fn room(app: &mut App, ui: &mut Ui) {
             } else {
                 (icon::HEADPHONES, theme::text_dim())
             };
-            icon_at(ui, pos2(rect.left() + 12.0, rect.center().y), glyph, 17.0, color);
-            let you = if m.id == app.jam.you { " (you)" } else { "" };
-            ui.painter().text(pos2(rect.left() + 34.0, rect.center().y), Align2::LEFT_CENTER, format!("{}{you}", m.name), theme::semibold(14.5), theme::text());
-            if is_host {
-                // The host is the King of the room.
-                ui.painter().text(pos2(rect.right() - 4.0, rect.center().y), Align2::RIGHT_CENTER, crate::tr!("jam-king"), theme::regular(12.5), theme::text_dim());
-            } else if app.jam.is_host() {
-                // The King crowns his Queen with this little chip: click it to
-                // give the role, click it again to take it away.
-                let current = role == Some(ROLE_QUEEN);
-                let chip = egui::Rect::from_min_size(pos2(rect.right() - 62.0, rect.center().y - 11.0), vec2(58.0, 22.0));
-                let resp = ui.interact(chip, ui.scope_id().with(&m.id), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-                if resp.clicked() {
-                    app.jam.set_role(&m.id, (!current).then_some(ROLE_QUEEN));
-                }
-                ui.painter().rect_filled(chip, egui::CornerRadius::same(6), if current { ROLE_QUEEN_COLOR } else { theme::text_dim().gamma_multiply(0.15) });
-                ui.painter().text(chip.center(), Align2::CENTER_CENTER, crate::tr!("jam-role-queen"), theme::semibold(12.0), if current { egui::Color32::BLACK } else { theme::text_dim() });
-            } else if let Some(badge) = role_badge(role) {
-                ui.painter().text(pos2(rect.right() - 4.0, rect.center().y), Align2::RIGHT_CENTER, crate::tr!("jam-role-queen"), theme::semibold(12.5), badge.1);
+            icon_at(ui, pos2(rect.left() + 12.0, top + 17.0), glyph, 17.0, color);
+            if let Some(state) = app.jam.presence.get(&m.id) {
+                ui.painter().circle_filled(pos2(rect.left() + 24.0, top + 9.0), 3.5, presence_color(state));
             }
+            let you = if m.id == app.jam.you { " (you)" } else { "" };
+            // The name gets whatever the role chips leave it at this width.
+            let chips_w = if viewer_host && !is_host { 200.0 } else { 0.0 };
+            let name_max = (rect.right() - chips_w - 12.0 - (rect.left() + 34.0)).max(48.0);
+            let display_name = ellipsize(&format!("{}{you}", m.name), name_max, &|s: &str| {
+                ui.painter().layout_no_wrap(s.to_owned(), theme::semibold(14.5), theme::text()).size().x
+            });
+            ui.painter().text(pos2(rect.left() + 34.0, top + 17.0), Align2::LEFT_CENTER, display_name, theme::semibold(14.5), theme::text());
+            let mut summary: Vec<String> = Vec::new();
+            if let Some(state) = app.jam.presence.get(&m.id) {
+                summary.push(presence_label(state));
+            }
+            if is_partner {
+                summary.push(crate::tr!("jam-role-partner").to_owned());
+            }
+            if app.jam.muted_until.get(&m.id).is_some_and(|&until| until > now_ms) {
+                summary.push(crate::tr!("jam-muted-tag").to_owned());
+            }
+            if !summary.is_empty() {
+                ui.painter().text(pos2(rect.left() + 34.0, top + 38.0), Align2::LEFT_CENTER, summary.join(" · "), theme::regular(11.5), theme::text_dim());
+            }
+            if is_host {
+                ui.painter().text(pos2(rect.right() - 4.0, top + 17.0), Align2::RIGHT_CENTER, crate::tr!("jam-king"), theme::regular(12.5), theme::text_dim());
+            } else if viewer_host {
+                let mut x = rect.right() - 4.0;
+                for (r, label, chip_color, w) in [
+                    (ROLE_QUEEN, crate::tr!("jam-role-queen"), ROLE_QUEEN_COLOR, 56.0),
+                    (ROLE_DJ, crate::tr!("jam-role-dj"), ROLE_DJ_COLOR, 34.0),
+                    (ROLE_MOD, crate::tr!("jam-role-mod"), ROLE_MOD_COLOR, 42.0),
+                    (ROLE_VIP, crate::tr!("jam-role-vip"), ROLE_VIP_COLOR, 36.0),
+                ] {
+                    x -= w + 4.0;
+                    let chip = egui::Rect::from_min_size(pos2(x, top + 6.0), vec2(w, 22.0));
+                    let current = role == Some(r);
+                    let resp = ui.interact(chip, ui.scope_id().with((&m.id, r)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, current, format!("{}: {}", m.name, label)));
+                    if resp.clicked() {
+                        app.jam.set_role(&m.id, (!current).then_some(r));
+                    }
+                    ui.painter().rect_filled(chip, egui::CornerRadius::same(6), if current { chip_color } else { theme::text_dim().gamma_multiply(0.15) });
+                    ui.painter().text(chip.center(), Align2::CENTER_CENTER, label, theme::semibold(12.0), if current { egui::Color32::BLACK } else { theme::text_dim() });
+                }
+            } else if let Some(badge) = role_badge(role) {
+                ui.painter().text(pos2(rect.right() - 4.0, top + 17.0), Align2::RIGHT_CENTER, role_label(role), theme::semibold(12.5), badge.1);
+            }
+            // Host/Mod viewers get moderation chips on this line instead; the
+            // summary under the name already says Partner.
+            if is_partner && !is_host && !viewer_host && !viewer_mod {
+                ui.painter().text(pos2(rect.right() - 4.0, top + 38.0), Align2::RIGHT_CENTER, crate::tr!("jam-role-partner"), theme::semibold(12.0), ROLE_PARTNER_COLOR);
+            }
+            let can_moderate = !is_host && (viewer_host || (viewer_mod && !matches!(role, Some(ROLE_QUEEN) | Some(ROLE_DJ) | Some(ROLE_MOD))));
+            if can_moderate {
+                let mut x = rect.right() - 4.0;
+                let chip_at = |ui: &Ui, x: &mut f32, w: f32, label: &str, what: String, id: String| {
+                    *x -= w + 4.0;
+                    let chip = egui::Rect::from_min_size(pos2(*x, top + 28.0), vec2(w, 20.0));
+                    let resp = ui.interact(chip, ui.scope_id().with(id), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, what.clone()));
+                    ui.painter().rect_filled(chip, egui::CornerRadius::same(6), theme::text_dim().gamma_multiply(0.15));
+                    ui.painter().text(chip.center(), Align2::CENTER_CENTER, label, theme::semibold(11.5), theme::text_dim());
+                    resp.clicked()
+                };
+                if app.jam.confirm_kick.as_deref() == Some(m.id.as_str()) {
+                    if chip_at(ui, &mut x, 58.0, crate::tr!("jam-kick-confirm"), crate::tr!("jam-kick-for", name = m.name.as_str()), format!("{}-kick-yes", m.id)) {
+                        app.jam.confirm_kick = None;
+                        if let Some(conn) = &app.jam.conn {
+                            conn.kick(&m.id);
+                        }
+                    }
+                    if chip_at(ui, &mut x, 44.0, crate::tr!("jam-kick-cancel"), crate::tr!("jam-kick-cancel-for", name = m.name.as_str()), format!("{}-kick-no", m.id)) {
+                        app.jam.confirm_kick = None;
+                    }
+                } else {
+                    if chip_at(ui, &mut x, 52.0, crate::tr!("jam-kick"), crate::tr!("jam-kick-for", name = m.name.as_str()), format!("{}-kick", m.id)) {
+                        app.jam.confirm_kick = Some(m.id.clone());
+                    }
+                    if chip_at(ui, &mut x, 52.0, crate::tr!("jam-mute"), crate::tr!("jam-mute-for", name = m.name.as_str()), format!("{}-mute", m.id))
+                        && let Some(conn) = &app.jam.conn
+                    {
+                        conn.mute(&m.id, 60);
+                    }
+                }
+                if viewer_host && chip_at(ui, &mut x, 74.0, crate::tr!("jam-make-host"), crate::tr!("jam-make-host-for", name = m.name.as_str()), format!("{}-host", m.id))
+                    && let Some(conn) = &app.jam.conn
+                {
+                    conn.transfer(&m.id);
+                }
+            }
+            ui.add_space(2.0);
         }
         ui.add_space(6.0);
     });
 
+    // Up next, with loves: tap a heart to love the song for the room.
+    let start = app.queue.index.map_or(0, |i| i + 1);
+    let upcoming: Vec<(String, Option<String>, String, u32)> = app
+        .queue
+        .entries
+        .iter()
+        .skip(start)
+        .take(5)
+        .map(|e| {
+            let by = e.jam.as_ref().and_then(|j| j.by.clone()).unwrap_or_default();
+            let loves = e.jam_id().and_then(|id| app.jam.loves.get(id).copied()).unwrap_or(0);
+            (e.track.title.clone(), e.jam_id().map(str::to_owned), by, loves)
+        })
+        .collect();
+    if !upcoming.is_empty() {
+        section_label(ui, crate::tr!("jam-up-next"), None);
+        settings_card(ui, |ui| {
+            ui.add_space(6.0);
+            for (title, entry, by, loves) in &upcoming {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(title).font(theme::semibold(13.5)).color(theme::text()));
+                    if !by.is_empty() {
+                        dim(ui, &crate::tr!("player-added-by", name = by.as_str()));
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if let Some(entry) = entry
+                            && pill(ui, &format!("♥ {loves}"), Some(icon::HEART), *loves > 0).clicked()
+                        {
+                            request(app, Cmd::Love { entry: entry.clone() });
+                        }
+                    });
+                });
+                ui.add_space(4.0);
+            }
+            ui.add_space(4.0);
+        });
+    }
+
 }
 
 const ROLE_QUEEN_COLOR: egui::Color32 = egui::Color32::from_rgb(255, 92, 138);
+const ROLE_DJ_COLOR: egui::Color32 = egui::Color32::from_rgb(96, 165, 250);
+const ROLE_MOD_COLOR: egui::Color32 = egui::Color32::from_rgb(45, 212, 191);
+const ROLE_VIP_COLOR: egui::Color32 = egui::Color32::from_rgb(250, 204, 21);
+const ROLE_PARTNER_COLOR: egui::Color32 = egui::Color32::from_rgb(232, 121, 249);
 
-/// The icon and color the Queen is shown with (the King's crown is separate).
+/// The icon and color a role is shown with (the King's crown is separate).
 fn role_badge(role: Option<&str>) -> Option<(char, egui::Color32)> {
     match role {
         Some(ROLE_QUEEN) => Some((icon::HEART, ROLE_QUEEN_COLOR)),
+        Some(ROLE_DJ) => Some((icon::DISC_3, ROLE_DJ_COLOR)),
+        Some(ROLE_MOD) => Some((icon::LIST_CHECKS, ROLE_MOD_COLOR)),
+        Some(ROLE_VIP) => Some((icon::SPARKLES, ROLE_VIP_COLOR)),
         _ => None,
     }
+}
+
+fn role_label(role: Option<&str>) -> String {
+    match role {
+        Some(ROLE_QUEEN) => crate::tr!("jam-role-queen").to_owned(),
+        Some(ROLE_DJ) => crate::tr!("jam-role-dj").to_owned(),
+        Some(ROLE_MOD) => crate::tr!("jam-role-mod").to_owned(),
+        Some(ROLE_VIP) => crate::tr!("jam-role-vip").to_owned(),
+        _ => String::new(),
+    }
+}
+
+fn vibe_label(vibe: &str) -> String {
+    match vibe {
+        "chill" => crate::tr!("jam-vibe-chill").to_owned(),
+        "hype" => crate::tr!("jam-vibe-hype").to_owned(),
+        "karaoke" => crate::tr!("jam-vibe-karaoke").to_owned(),
+        "study" => crate::tr!("jam-vibe-study").to_owned(),
+        "workout" => crate::tr!("jam-vibe-workout").to_owned(),
+        _ => vibe.to_owned(),
+    }
+}
+
+fn presence_color(state: &str) -> egui::Color32 {
+    match state {
+        "playing" => egui::Color32::from_rgb(74, 222, 128),
+        "buffering" => egui::Color32::from_rgb(250, 204, 21),
+        _ => egui::Color32::from_gray(160),
+    }
+}
+
+fn presence_label(state: &str) -> String {
+    match state {
+        "playing" => crate::tr!("jam-presence-playing").to_owned(),
+        "buffering" => crate::tr!("jam-presence-buffering").to_owned(),
+        _ => crate::tr!("jam-presence-paused").to_owned(),
+    }
+}
+
+/// The accent a vibe tints the party name with (unset: normal text color).
+fn vibe_color(vibe: &str) -> egui::Color32 {
+    match vibe {
+        "chill" => egui::Color32::from_rgb(110, 231, 183),
+        "hype" => egui::Color32::from_rgb(251, 146, 60),
+        "karaoke" => egui::Color32::from_rgb(192, 132, 252),
+        "study" => egui::Color32::from_rgb(125, 211, 252),
+        "workout" => egui::Color32::from_rgb(163, 230, 53),
+        _ => theme::text(),
+    }
+}
+
+/// `text` shortened with an ellipsis to fit `max_w` under `measure`
+/// (a name next to the role chips, say, at a narrow window width).
+fn ellipsize(text: &str, max_w: f32, measure: &dyn Fn(&str) -> f32) -> String {
+    if measure(text) <= max_w {
+        return text.to_owned();
+    }
+    let mut s = text.to_owned();
+    while s.chars().count() > 1 && measure(&format!("{s}\u{2026}")) > max_w {
+        s.pop();
+    }
+    format!("{s}\u{2026}")
+}
+
+/// Host: chat slowmode in seconds (0 = off), enforced by the relay.
+fn slowmode_row(app: &mut App, ui: &mut Ui) {
+    // Full-width, like the other party rows: at narrow widths a wide
+    // right-hand column crowds the label out.
+    ui.label(RichText::new(crate::tr!("jam-slowmode")).font(theme::semibold(14.0)).color(theme::text()));
+    dim(ui, crate::tr!("jam-slowmode-desc"));
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        for slow in [30_u32, 10, 5, 0] {
+            let label = if slow == 0 { crate::tr!("jam-slowmode-off").to_owned() } else { slow.to_string() };
+            if super::widgets::chip(ui, &label, app.jam.party.slowmode == slow).clicked() {
+                app.jam.party.slowmode = slow;
+                app.jam.send_party();
+            }
+        }
+    });
 }
 
 /// The room chat: the lines, newest at the bottom, and the line being typed.
 fn chat_section(app: &mut App, ui: &mut Ui) {
     // Showing the chat clears its count in the sidebar.
     app.jam.chat_unread = 0;
+    app.jam.reactions.retain(|r| r.at.elapsed() < Duration::from_secs(3));
     section_label(ui, crate::tr!("jam-chat"), None);
     settings_card(ui, |ui| {
         ui.add_space(6.0);
+        if let Some(p) = app.jam.pinned.clone() {
+            ui.horizontal_wrapped(|ui| {
+                let (rect, _) = ui.allocate_exact_size(vec2(15.0, 15.0), Sense::hover());
+                icon_at(ui, rect.center(), icon::PIN, 13.0, theme::text_dim());
+                ui.label(RichText::new(crate::tr!("jam-pinned")).font(theme::semibold(12.5)).color(theme::text_dim()));
+                ui.label(RichText::new(format!("{}: {}", p.name, p.text)).font(theme::regular(12.5)).color(theme::text_dim()));
+                if app.jam.is_host_or_mod()
+                    && pill(ui, crate::tr!("jam-unpin"), None, false).clicked()
+                    && let Some(conn) = &app.jam.conn
+                {
+                    conn.pin(None);
+                }
+            });
+            ui.add_space(6.0);
+        }
         egui::ScrollArea::vertical().id_salt("jam-chat").max_height(240.0).min_scrolled_height(240.0).auto_shrink([false, true]).stick_to_bottom(true).show(ui, |ui| {
             if app.jam.chat.is_empty() {
                 dim(ui, crate::tr!("jam-chat-empty"));
             }
+            let you_name = app.jam.members.iter().find(|x| x.id == app.jam.you).map(|x| x.name.clone()).unwrap_or_default();
             for m in &app.jam.chat {
                 let mine = m.from == app.jam.you;
                 ui.horizontal_wrapped(|ui| {
@@ -1192,10 +2113,67 @@ fn chat_section(app: &mut App, ui: &mut Ui) {
                         let (rect, _) = ui.allocate_exact_size(vec2(15.0, 15.0), Sense::hover());
                         icon_at(ui, rect.center(), glyph, 13.0, color);
                     }
-                    ui.label(RichText::new(&m.name).font(theme::semibold(13.5)).color(if mine { app.accent } else { theme::text() }));
-                    ui.label(RichText::new(&m.text).font(theme::regular(13.5)).color(theme::text()));
+                    let name_color = badge.map(|b| b.1).unwrap_or(if mine { app.accent } else { theme::text() });
+                    ui.label(RichText::new(&m.name).font(theme::semibold(13.5)).color(name_color));
+                    if app.jam.flair_of(&m.from) == Some(crate::jam::FLAIR_PARTNER) {
+                        let (rect, _) = ui.allocate_exact_size(vec2(14.0, 14.0), Sense::hover());
+                        icon_at(ui, rect.center(), icon::HEART, 12.0, ROLE_PARTNER_COLOR);
+                    }
+                    let mentioned = !mine && !you_name.is_empty() && m.text.contains(&format!("@{you_name}"));
+                    ui.label(RichText::new(&m.text).font(theme::regular(13.5)).color(if mentioned { app.accent } else { theme::text() }));
+                    if app.jam.is_host_or_mod()
+                        && super::widgets::icon_button(ui, icon::PIN, 12.0, crate::tr!("jam-pin"), false).clicked()
+                        && let Some(conn) = &app.jam.conn
+                    {
+                        conn.pin(Some(&m.id));
+                    }
                 });
                 ui.add_space(4.0);
+            }
+        });
+        ui.add_space(8.0);
+        if !app.jam.reactions.is_empty() {
+            // Bursts drift up and fade over their 3 seconds.
+            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::hover());
+            let mut x = rect.left();
+            for r in &app.jam.reactions {
+                let age = (r.at.elapsed().as_secs_f32() / 3.0).min(1.0);
+                let text = format!("{} {}", r.emoji, r.name);
+                let color = ROLE_PARTNER_COLOR.gamma_multiply(1.0 - age * 0.7);
+                let w = ui.painter().layout_no_wrap(text.clone(), theme::regular(12.5), color).size().x + 16.0;
+                if x + w > rect.right() {
+                    break;
+                }
+                let pill = egui::Rect::from_min_size(pos2(x, rect.center().y - 11.0 - age * 8.0), vec2(w, 22.0));
+                ui.painter().rect_filled(pill, egui::CornerRadius::same(11), theme::glass(0.18));
+                ui.painter().text(pill.center(), Align2::CENTER_CENTER, text, theme::regular(12.5), color);
+                x += w + 6.0;
+            }
+            ui.ctx().request_repaint_after(Duration::from_millis(120));
+            ui.add_space(2.0);
+        }
+        ui.horizontal(|ui| {
+            for (emoji, label) in [
+                ("❤️", crate::tr!("jam-react-love")),
+                ("🔥", crate::tr!("jam-react-fire")),
+                ("👏", crate::tr!("jam-react-clap")),
+                ("🎉", crate::tr!("jam-react-party")),
+                ("😂", crate::tr!("jam-react-laugh")),
+            ] {
+                if ui.button(emoji).on_hover_text(label).clicked()
+                    && let Some(conn) = &app.jam.conn
+                {
+                    conn.react(emoji);
+                }
+            }
+            if app.jam.is_host_or_mod() {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if pill(ui, crate::tr!("jam-clear-chat"), None, false).clicked()
+                        && let Some(conn) = &app.jam.conn
+                    {
+                        conn.clear_chat();
+                    }
+                });
             }
         });
         ui.add_space(8.0);
@@ -1489,5 +2467,31 @@ mod leave_tests {
         let (session, mut commands) = connected(true, true, "me");
         drop(session);
         assert_eq!(commands(), vec![json!({ "t": "bye" })]);
+    }
+}
+
+#[cfg(test)]
+mod responsive_tests {
+    use super::ellipsize;
+
+    #[test]
+    fn names_fit_or_end_with_an_ellipsis() {
+        // Ten pixels a character, say.
+        let measure = |s: &str| s.chars().count() as f32 * 10.0;
+        assert_eq!(ellipsize("Sam", 100.0, &measure), "Sam");
+        assert_eq!(ellipsize("AlexandriaLongname", 100.0, &measure), "Alexandri\u{2026}");
+        assert_eq!(ellipsize("AlexandriaLongname", 100.0, &measure).chars().count(), 10);
+        assert!(ellipsize("AlexandriaLongname", 100.0, &measure).ends_with('\u{2026}'));
+        // Even a sliver of room leaves a stub, never a panic.
+        assert_eq!(ellipsize("Sam", 5.0, &measure), "S\u{2026}");
+    }
+
+    #[test]
+    fn vibe_colors_fall_back_to_text() {
+        for vibe in ["chill", "hype", "karaoke", "study", "workout"] {
+            assert_ne!(super::vibe_color(vibe), super::theme::text(), "{vibe}");
+        }
+        assert_eq!(super::vibe_color(""), super::theme::text());
+        assert_eq!(super::vibe_color("bogus"), super::theme::text());
     }
 }
