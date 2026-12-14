@@ -3000,7 +3000,7 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
         let (editing, deleting) = (app.editing(), app.deleting().map(str::to_owned));
         let lists = &app.lists;
         let own_row = |e: &super::queue::Entry| e.row.clone().filter(|r| editing && super::collections::own_row_in(lists, deleting.as_deref(), r).is_some());
-        let (queue_state, liked, acts, has_current, drag, picked_click) = (&app.queue, &app.liked, &mut app.actions, app.queue.index.is_some(), &mut app.row_drag, &mut picked_click);
+        let (queue_state, liked, acts, has_current, drag, picked_click, jam_loves) = (&app.queue, &app.liked, &mut app.actions, app.queue.index.is_some(), &mut app.row_drag, &mut picked_click, &app.jam.loves);
         let queue = &queue_state.entries;
         // Songs can be dragged into another order, those played too, as in YouTube Music's
         // queue, and songs dragged in from other lists land where they're let go; in a jam,
@@ -3021,6 +3021,11 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
             let added = match entry.jam.as_ref().and_then(|j| j.by.as_deref()) {
                 Some(name) => Some(crate::tr!("player-added-by", name = name)),
                 None => queue_state.is_mixed(&t.id).then(|| crate::tr!("settings-smart-shuffle").to_owned()),
+            };
+            let added = match (added, entry.jam_id().and_then(|id| jam_loves.get(id)).copied().filter(|&n| n > 0)) {
+                (added, None) => added,
+                (Some(a), Some(n)) => Some(format!("{a} · ♥ {n}")),
+                (None, Some(n)) => Some(format!("♥ {n}")),
             };
             let remove = own_row(entry).map(widgets::PlaylistRemove::Queued);
             let o = widgets::RowOpts { current, added, remove, queue_remove, selected: picking.then(|| queue_state.sel.rows.contains(&i)), ..rows.opts(liked, t, None, false) };

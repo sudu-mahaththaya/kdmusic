@@ -11,6 +11,11 @@ const ALPHABET: &[u8] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 const MAX_MEMBERS: usize = 16;
 const MAX_FRAME: usize = 256 * 1024;
 const GRACE_MS: i64 = 5 * 60 * 1000;
+/// How long a dropped host stays host-in-waiting before the earliest member
+/// takes over (mirrors the standalone relay).
+const HOST_GRACE_MS: i64 = 60 * 1000;
+/// How long a dropped member's identity waits for a resume-token rejoin.
+const TOMB_MS: f64 = 120_000.0;
 const BURST: f64 = 20.0;
 const RATE_PER_SEC: f64 = 5.0;
 /// Longest chat line, in characters. Clients enforce the same.
@@ -57,6 +62,12 @@ struct Meta {
     seq: u32,
     #[serde(default)]
     empty_since: Option<f64>,
+    /// Bumped on every host change, stamped onto state/tick frames.
+    #[serde(default)]
+    epoch: u64,
+    /// When the host's socket vanished (migration grace running).
+    #[serde(default)]
+    host_away_since: Option<f64>,
 }
 
 /// Per-socket data, kept in the socket attachment so it survives hibernation.
@@ -75,6 +86,15 @@ struct Member {
     /// here (attachments survive hibernation) instead of costing a storage write each.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     tick: Option<Value>,
+    /// This connection's resume token (rotated on every join).
+    #[serde(default)]
+    token: String,
+    /// playing|paused|buffering, as last reported.
+    #[serde(default)]
+    presence: String,
+    /// When its last chat line was accepted (slowmode), in ms.
+    #[serde(default)]
+    last_chat: f64,
 }
 
 #[durable_object]
@@ -104,6 +124,28 @@ impl DurableObject for Room {
         let storage = self.state.storage();
         let now = now();
         let members = self.members(None);
+        let resume = param("resume").filter(|t| is_token(t));
+        let party: Value = storage
+            .get::<String>("party")
+            .await?
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_else(default_party);
+        let mut tombs: Map<String, Value> = storage
+            .get::<String>("tombs")
+            .await?
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+            .and_then(|v| v.as_object().cloned())
+            .unwrap_or_default();
+        let tomb = resume
+            .as_deref()
+            .and_then(|t| tombs.get(t))
+            .filter(|v| v.get("expires").and_then(Value::as_f64).is_some_and(|e| e > now))
+            .cloned();
+        let eff_max = party
+            .get("max_members")
+            .and_then(Value::as_u64)
+            .map(|n| (n as usize).min(MAX_MEMBERS))
+            .unwrap_or(MAX_MEMBERS);
         let mut meta = match storage.get::<Meta>("meta").await? {
             _ if create.as_deref() == Some("1") => {
                 if !members.is_empty() {
@@ -119,7 +161,10 @@ impl DurableObject for Room {
                 if expired {
                     return self.reject(pair, "not_found", "no such room");
                 }
-                if members.len() >= MAX_MEMBERS {
+                if party.get("locked").and_then(Value::as_bool).unwrap_or(false) && tomb.is_none() {
+                    return self.reject(pair, "locked", "that party is locked");
+                }
+                if members.len() >= eff_max {
                     return self.reject(pair, "full", "the room is full");
                 }
                 m
@@ -127,19 +172,57 @@ impl DurableObject for Room {
             None => return self.reject(pair, "not_found", "no such room"),
         };
 
-        meta.seq += 1;
+        // A live tombstone is a dropped member coming back: same id and join
+        // place, role and flair restored below; a kick deletes the tombstone,
+        // so the kicked never resurrect.
+        let restored = tomb.is_some();
+        let (my_id, my_name, my_joined) = match &tomb {
+            Some(t) => (
+                t.get("id").and_then(Value::as_str).unwrap_or_default().to_owned(),
+                t.get("name").and_then(Value::as_str).unwrap_or_default().to_owned(),
+                t.get("joined").and_then(Value::as_u64).unwrap_or(0) as u32,
+            ),
+            None => {
+                meta.seq += 1;
+                (random_id(), clean_name(&param("name").unwrap_or_default()), meta.seq)
+            }
+        };
+        if let Some(t) = &tomb {
+            if let Some(role) = t.get("role").and_then(Value::as_str) {
+                let mut roles_map = load_map(&storage, "roles").await?;
+                roles_map.insert(my_id.clone(), role.into());
+                storage.put("roles", serde_json::to_string(&Value::Object(roles_map))?).await?;
+            }
+            if let Some(flair) = t.get("flair").and_then(Value::as_str) {
+                let mut flairs_map = load_map(&storage, "flairs").await?;
+                flairs_map.insert(my_id.clone(), flair.into());
+                storage.put("flairs", serde_json::to_string(&Value::Object(flairs_map))?).await?;
+            }
+            if let Some(tok) = &resume {
+                tombs.remove(tok);
+            }
+            storage.put("tombs", serde_json::to_string(&Value::Object(tombs.clone()))?).await?;
+        }
+        let my_token = token_id();
         let me = Member {
-            id: random_id(),
-            name: clean_name(&param("name").unwrap_or_default()),
-            joined: meta.seq,
+            id: my_id,
+            name: my_name,
+            joined: my_joined,
             tokens: BURST,
             last: now,
             gone: false,
             tick: None,
+            token: my_token.clone(),
+            presence: String::new(),
+            last_chat: 0.0,
         };
+        if restored && meta.host == me.id {
+            meta.host_away_since = None;
+        }
         // First one in (or back into an emptied room) hosts.
         if members.is_empty() {
             meta.host = me.id.clone();
+            meta.host_away_since = None;
         }
         meta.empty_since = None;
         storage.put("meta", &meta).await?;
@@ -149,8 +232,16 @@ impl DurableObject for Room {
         self.state.accept_web_socket(&ws);
         ws.serialize_attachment(&me)?;
 
-        let mut list = member_list(&members);
-        list.push(json!({ "id": me.id, "name": me.name }));
+        let mut everyone: Vec<(u32, String, String)> = members.iter().map(|(_, m)| (m.joined, m.id.clone(), m.name.clone())).collect();
+        everyone.push((me.joined, me.id.clone(), me.name.clone()));
+        everyone.sort_by_key(|(joined, _, _)| *joined);
+        let list: Vec<Value> = everyone.iter().map(|(_, id, name)| json!({ "id": id, "name": name })).collect();
+        let mut presence_map = Map::new();
+        for (_, m) in &members {
+            if !m.presence.is_empty() {
+                presence_map.insert(m.id.clone(), m.presence.clone().into());
+            }
+        }
         let stored = |s: Option<String>| s.and_then(|s| serde_json::from_str::<Value>(&s).ok());
         // The newest tick any member holds; the one saved with the last state if none does.
         let latest = |m: &&(WebSocket, Member)| m.1.tick.as_ref().and_then(|t| t["ts"].as_u64());
@@ -159,9 +250,14 @@ impl DurableObject for Room {
         let chat: Vec<Value> = stored(storage.get("chat").await?).and_then(|v| v.as_array().cloned()).unwrap_or_default();
         // Special roles the host handed out, for late joiners.
         let roles: Value = stored(storage.get("roles").await?).unwrap_or_else(|| json!({}));
+        let flairs: Value = stored(storage.get("flairs").await?).unwrap_or_else(|| json!({}));
+        let pinned: Value = stored(storage.get("pinned").await?).unwrap_or(Value::Null);
         send(&ws, &json!({
             "t": "welcome", "you": me.id, "host": meta.host, "control": meta.control, "queue": !meta.no_queue,
-            "members": list, "roles": roles, "chat": chat, "now": now as u64,
+            "members": list, "roles": roles.clone(), "flairs": flairs.clone(), "party": party,
+            "presence": Value::Object(presence_map), "pinned": pinned, "epoch": meta.epoch,
+            "host_away": meta.host_away_since.is_some(), "resume": my_token,
+            "chat": chat, "now": now as u64,
             "state": stored(storage.get("state").await?),
             "tick": match tick {
                 Some(t) => Some(t),
@@ -169,9 +265,13 @@ impl DurableObject for Room {
             },
         }));
         // The newcomer already has the list in its welcome.
-        let update = json!({ "t": "members", "host": meta.host, "members": list }).to_string();
+        let update = self.members_update(&meta, &list);
         for (other, _) in &members {
             send_text(other, &update);
+            if restored {
+                send_text(other, &json!({ "t": "roles", "roles": roles }).to_string());
+                send_text(other, &json!({ "t": "flairs", "flairs": flairs }).to_string());
+            }
         }
         let ev = if create.as_deref() == Some("1") { "create" } else { "join" };
         self.report(ev, list.len()).await;
@@ -209,8 +309,22 @@ impl DurableObject for Room {
         let storage = self.state.storage();
         let Some(mut meta) = storage.get::<Meta>("meta").await? else { return Ok(()) };
         let is_host = meta.host == me.id;
-        if matches!(t.as_str(), "state" | "tick" | "control" | "end" | "role") && !is_host {
+        let roles_map = load_map(&storage, "roles").await?;
+        let my_role = roles_map.get(&me.id).and_then(Value::as_str).map(String::from);
+        let is_mod = my_role.as_deref() == Some("mod");
+        let is_dj = my_role.as_deref() == Some("dj");
+        let muted_map = load_map(&storage, "muted").await?;
+        let muted_until = muted_map.get(&me.id).and_then(Value::as_f64).unwrap_or(0.0);
+        let party: Value = storage
+            .get::<String>("party")
+            .await?
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_else(default_party);
+        if matches!(t.as_str(), "state" | "tick" | "control" | "end" | "role" | "transfer") && !is_host {
             return error(&ws, "denied", "only the host can do that");
+        }
+        if !matches!(t.as_str(), "ping" | "bye") && muted_until > now {
+            return error(&ws, "denied", "You're muted");
         }
 
         match t.as_str() {
@@ -220,8 +334,9 @@ impl DurableObject for Room {
                     return error(&ws, "bad", "malformed state");
                 }
                 m.insert("ts".into(), (now as u64).into());
+                m.insert("epoch".into(), meta.epoch.into());
                 // A full state also resets the playhead late joiners see.
-                let tick = json!({ "vid": m["vid"], "pos": m["pos"], "playing": m["playing"], "ts": now as u64 });
+                let tick = json!({ "vid": m["vid"], "pos": m["pos"], "playing": m["playing"], "ts": now as u64, "epoch": meta.epoch });
                 storage.put("state", serde_json::to_string(&m)?).await?;
                 storage.put("tick", tick.to_string()).await?;
                 me.tick = Some(tick);
@@ -234,7 +349,8 @@ impl DurableObject for Room {
                     return error(&ws, "bad", "malformed tick");
                 }
                 m.insert("ts".into(), (now as u64).into());
-                me.tick = Some(json!({ "vid": m["vid"], "pos": m["pos"], "playing": m["playing"], "ts": now as u64 }));
+                m.insert("epoch".into(), meta.epoch.into());
+                me.tick = Some(json!({ "vid": m["vid"], "pos": m["pos"], "playing": m["playing"], "ts": now as u64, "epoch": meta.epoch }));
                 ws.serialize_attachment(&me)?;
                 m.insert("t".into(), "tick".into());
                 self.broadcast(&Value::Object(m), Some(&ws));
@@ -268,10 +384,11 @@ impl DurableObject for Room {
                     return error(&ws, "bad", "malformed req");
                 };
                 let gated = matches!(kind, "toggle" | "skip" | "prev" | "seek" | "jump");
-                if gated && !meta.control && !is_host {
+                if gated && !meta.control && !is_host && !is_dj && !is_mod {
                     return error(&ws, "denied", "Only the host can control playback");
                 }
-                if !gated && meta.no_queue && !is_host {
+                let adding = matches!(kind, "add" | "next");
+                if adding && meta.no_queue && !is_host {
                     return error(&ws, "denied", "The host turned off adding songs");
                 }
                 let fwd = json!({ "t": "req", "from": me.id, "name": me.name, "cmd": cmd });
@@ -283,15 +400,13 @@ impl DurableObject for Room {
                 let Some(target) = m.get("id").and_then(Value::as_str) else {
                     return error(&ws, "bad", "role needs a member id");
                 };
+                if target == meta.host {
+                    return error(&ws, "bad", "the host needs no role");
+                }
                 if self.members(None).iter().all(|(_, x)| x.id != target) {
                     return error(&ws, "bad", "no such member");
                 }
-                let mut roles: Map<String, Value> = storage
-                    .get::<String>("roles")
-                    .await?
-                    .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-                    .and_then(|v| v.as_object().cloned())
-                    .unwrap_or_default();
+                let mut roles = roles_map.clone();
                 match m.get("role") {
                     Some(Value::Null) | None => {
                         roles.remove(target);
@@ -305,6 +420,10 @@ impl DurableObject for Room {
                 self.broadcast(&json!({ "t": "roles", "roles": roles }), None);
             }
             "chat" => {
+                let slowmode = party.get("slowmode").and_then(Value::as_u64).unwrap_or(0);
+                if slowmode > 0 && !is_host && !is_mod && now - me.last_chat < slowmode as f64 * 1000.0 {
+                    return error(&ws, "denied", "Slowmode is on");
+                }
                 let Some(text) = m.get("text").and_then(Value::as_str).and_then(clean_chat) else {
                     return error(&ws, "bad", "empty chat");
                 };
@@ -325,10 +444,170 @@ impl DurableObject for Room {
                     history.drain(..excess);
                 }
                 storage.put("chat", serde_json::to_string(&history)?).await?;
+                me.last_chat = now;
+                ws.serialize_attachment(&me)?;
                 self.broadcast(&line, None);
             }
+            "transfer" => {
+                let Some(target) = m.get("id").and_then(Value::as_str) else {
+                    return error(&ws, "bad", "transfer needs a member id");
+                };
+                let all = self.members(None);
+                if target == me.id {
+                    return error(&ws, "bad", "you are already the host");
+                }
+                if all.iter().all(|(_, x)| x.id != target) {
+                    return error(&ws, "bad", "no such member");
+                }
+                let mut roles = roles_map.clone();
+                roles.remove(&me.id);
+                roles.remove(target);
+                storage.put("roles", serde_json::to_string(&Value::Object(roles.clone()))?).await?;
+                meta.host = target.to_owned();
+                meta.epoch += 1;
+                meta.host_away_since = None;
+                storage.put("meta", &meta).await?;
+                let update = self.members_update(&meta, &member_list(&all));
+                self.broadcast(&json!({ "t": "roles", "roles": Value::Object(roles) }), None);
+                self.broadcast(&serde_json::from_str::<Value>(&update).unwrap_or(Value::Null), None);
+            }
+            "party" => {
+                if !is_host && !is_mod {
+                    return error(&ws, "denied", "only the host or a mod can do that");
+                }
+                let Some(raw) = m.get("party") else {
+                    return error(&ws, "bad", "party needs settings");
+                };
+                let party = clean_party(raw);
+                storage.put("party", serde_json::to_string(&party)?).await?;
+                self.broadcast(&json!({ "t": "party", "party": party, "epoch": meta.epoch }), None);
+            }
+            "flair" => {
+                let mut flairs = load_map(&storage, "flairs").await?;
+                match m.get("flair") {
+                    Some(Value::Null) | None => {
+                        flairs.remove(&me.id);
+                    }
+                    Some(Value::String(f)) if valid_flair(f) => {
+                        flairs.insert(me.id.clone(), f.clone().into());
+                    }
+                    _ => return error(&ws, "bad", "unknown flair"),
+                }
+                storage.put("flairs", serde_json::to_string(&Value::Object(flairs.clone()))?).await?;
+                self.broadcast(&json!({ "t": "flairs", "flairs": Value::Object(flairs) }), None);
+            }
+            "react" => {
+                let Some(e) = m.get("e").and_then(Value::as_str).filter(|e| valid_reaction(e)) else {
+                    return error(&ws, "bad", "unknown reaction");
+                };
+                self.broadcast(&json!({ "t": "react", "from": me.id, "name": me.name, "e": e, "ts": now as u64 }), None);
+            }
+            "presence" => {
+                let Some(s) = m.get("s").and_then(Value::as_str).filter(|s| matches!(*s, "playing" | "paused" | "buffering")) else {
+                    return error(&ws, "bad", "unknown presence");
+                };
+                me.presence = s.to_owned();
+                ws.serialize_attachment(&me)?;
+                self.broadcast(&json!({ "t": "presence", "id": me.id, "s": s }), Some(&ws));
+            }
+            "mute" => {
+                if !is_host && !is_mod {
+                    return error(&ws, "denied", "only the host or a mod can do that");
+                }
+                let Some(target) = m.get("id").and_then(Value::as_str) else {
+                    return error(&ws, "bad", "mute needs a member id");
+                };
+                let target_role = roles_map.get(target).and_then(Value::as_str);
+                if target == meta.host
+                    || self.members(None).iter().all(|(_, x)| x.id != target)
+                    || (is_mod && matches!(target_role, Some("queen" | "dj" | "mod")))
+                {
+                    return error(&ws, "bad", "can't mute them");
+                }
+                let secs = m.get("secs").and_then(Value::as_i64).unwrap_or(60).clamp(1, 3600);
+                let until = now + secs as f64 * 1000.0;
+                let mut muted = muted_map.clone();
+                muted.insert(target.to_owned(), json!(until));
+                storage.put("muted", serde_json::to_string(&Value::Object(muted))?).await?;
+                if let Some((tws, _)) = self.members(None).into_iter().find(|(_, x)| x.id == target) {
+                    send(&tws, &json!({ "t": "error", "code": "denied", "msg": "You're muted" }));
+                }
+                self.broadcast(&json!({ "t": "muted", "id": target, "until": until as u64 }), None);
+            }
+            "kick" => {
+                if !is_host && !is_mod {
+                    return error(&ws, "denied", "only the host or a mod can do that");
+                }
+                let Some(target) = m.get("id").and_then(Value::as_str).map(String::from) else {
+                    return error(&ws, "bad", "kick needs a member id");
+                };
+                let target_role = roles_map.get(&target).and_then(Value::as_str).map(String::from);
+                if target == meta.host
+                    || (is_mod && matches!(target_role.as_deref(), Some("queen" | "dj" | "mod")))
+                {
+                    return error(&ws, "bad", "can't kick them");
+                }
+                let mut all = self.members(None);
+                let Some(pos) = all.iter().position(|(_, x)| x.id == target) else {
+                    return error(&ws, "bad", "no such member");
+                };
+                let (tws, mut tmember) = all.remove(pos);
+                // Their tombstone goes too: a kicked member never resurrects.
+                let mut tombs = load_map(&storage, "tombs").await?;
+                tombs.remove(&tmember.token);
+                storage.put("tombs", serde_json::to_string(&Value::Object(tombs))?).await?;
+                let mut roles = roles_map.clone();
+                roles.remove(&target);
+                storage.put("roles", serde_json::to_string(&Value::Object(roles.clone()))?).await?;
+                let mut flairs = load_map(&storage, "flairs").await?;
+                flairs.remove(&target);
+                storage.put("flairs", serde_json::to_string(&Value::Object(flairs.clone()))?).await?;
+                let mut muted = muted_map.clone();
+                muted.remove(&target);
+                storage.put("muted", serde_json::to_string(&Value::Object(muted))?).await?;
+                send(&tws, &json!({ "t": "error", "code": "kicked", "msg": "You were removed from the party" }));
+                tmember.gone = true;
+                let _ = tws.serialize_attachment(&tmember);
+                let _ = tws.close(Some(1000), Some("kicked"));
+                let update: Value = serde_json::from_str(&self.members_update(&meta, &member_list(&all))).unwrap_or(Value::Null);
+                self.broadcast(&update, None);
+                self.broadcast(&json!({ "t": "roles", "roles": Value::Object(roles) }), None);
+                self.broadcast(&json!({ "t": "flairs", "flairs": Value::Object(flairs) }), None);
+                self.report("leave", all.len()).await;
+            }
+            "chatclear" => {
+                if !is_host && !is_mod {
+                    return error(&ws, "denied", "only the host or a mod can do that");
+                }
+                storage.put("chat", "[]").await?;
+                storage.put("pinned", "null").await?;
+                self.broadcast(&json!({ "t": "chatclear" }), None);
+            }
+            "pin" => {
+                if !is_host && !is_mod {
+                    return error(&ws, "denied", "only the host or a mod can do that");
+                }
+                match m.get("id").and_then(Value::as_str) {
+                    None => {
+                        storage.put("pinned", "null").await?;
+                        self.broadcast(&json!({ "t": "pin", "msg": Value::Null }), None);
+                    }
+                    Some(id) => {
+                        let history: Vec<Value> = storage
+                            .get::<String>("chat")
+                            .await?
+                            .and_then(|s| serde_json::from_str(&s).ok())
+                            .unwrap_or_default();
+                        let Some(line) = history.iter().find(|c| c.get("id").and_then(Value::as_str) == Some(id)).cloned() else {
+                            return error(&ws, "bad", "no such message");
+                        };
+                        storage.put("pinned", serde_json::to_string(&line)?).await?;
+                        self.broadcast(&json!({ "t": "pin", "msg": line }), None);
+                    }
+                }
+            }
             "bye" => {
-                self.leave(&ws).await?;
+                self.leave(&ws, true).await?;
                 let _ = ws.close(Some(1000), Some("bye"));
             }
             _ => return error(&ws, "bad", "unknown message type"),
@@ -337,22 +616,62 @@ impl DurableObject for Room {
     }
 
     async fn websocket_close(&self, ws: WebSocket, _code: usize, _reason: String, _clean: bool) -> Result<()> {
-        self.leave(&ws).await?;
+        self.leave(&ws, false).await?;
         // Complete the close handshake; harmless if the runtime already did.
         let _ = ws.close(Some(1000), Some("bye"));
         Ok(())
     }
 
     async fn websocket_error(&self, ws: WebSocket, _error: Error) -> Result<()> {
-        self.leave(&ws).await
+        self.leave(&ws, false).await
     }
 
     async fn alarm(&self) -> Result<Response> {
+        let storage = self.state.storage();
+        // Migration grace expired with the host still away: crown the
+        // earliest-joined member who is actually here.
+        if let Some(mut meta) = storage.get::<Meta>("meta").await? {
+            if let Some(since) = meta.host_away_since {
+                if now() - since >= HOST_GRACE_MS as f64 {
+                    let members = self.members(None);
+                    if members.is_empty() {
+                        meta.host_away_since = None;
+                        storage.put("meta", &meta).await?;
+                    } else {
+                        meta.host = members[0].1.id.clone();
+                        meta.epoch += 1;
+                        meta.host_away_since = None;
+                        storage.put("meta", &meta).await?;
+                        let mut roles: Map<String, Value> = storage
+                            .get::<String>("roles")
+                            .await?
+                            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+                            .and_then(|v| v.as_object().cloned())
+                            .unwrap_or_default();
+                        let stripped = roles.remove(&meta.host).is_some();
+                        if stripped {
+                            storage.put("roles", serde_json::to_string(&Value::Object(roles.clone()))?).await?;
+                        }
+                        let update = self.members_update(&meta, &member_list(&members));
+                        self.broadcast(&serde_json::from_str::<Value>(&update).unwrap_or(Value::Null), None);
+                        if stripped {
+                            self.broadcast(&json!({ "t": "roles", "roles": Value::Object(roles) }), None);
+                        }
+                    }
+                }
+            }
+        }
         let members = self.members(None).len();
         if members > 0 {
-            // Still going: the alarm is the heartbeat.
+            // Still going: the alarm is the heartbeat (sooner while a host
+            // migration is pending).
             self.report("beat", members).await;
-            self.state.storage().set_alarm(BEAT_MS).await?;
+            let away = storage
+                .get::<Meta>("meta")
+                .await?
+                .and_then(|m| m.host_away_since)
+                .map(|since| ((since + HOST_GRACE_MS as f64 - now()) as i64).max(1_000));
+            self.state.storage().set_alarm(away.unwrap_or(BEAT_MS)).await?;
         } else {
             // Nobody came back during the grace period: forget the room.
             self.state.storage().delete_all().await?;
@@ -370,6 +689,7 @@ impl Room {
             "not_found" => 4004,
             "taken" => 4009,
             "full" => 4029,
+            "locked" => 4003,
             _ => 4000,
         };
         self.state.accept_web_socket(&pair.server);
@@ -411,6 +731,14 @@ impl Room {
         }
     }
 
+    fn members_update(&self, meta: &Meta, list: &[Value]) -> String {
+        json!({
+            "t": "members", "host": meta.host, "members": list,
+            "epoch": meta.epoch, "host_away": meta.host_away_since.is_some(),
+        })
+        .to_string()
+    }
+
     fn broadcast(&self, msg: &Value, skip: Option<&WebSocket>) {
         // Serialized once for the whole room, not once per socket: a state goes
         // to up to 16 people.
@@ -420,8 +748,10 @@ impl Room {
         }
     }
 
-    /// Runs once per socket, whether it said bye, closed, or errored.
-    async fn leave(&self, ws: &WebSocket) -> Result<()> {
+    /// Runs once per socket, whether it said bye, closed, or errored. A bye
+    /// is deliberate: a dropped host keeps the crown for the migration grace
+    /// (the alarm promotes), and any drop leaves a resume tombstone behind.
+    async fn leave(&self, ws: &WebSocket, intentional: bool) -> Result<()> {
         let Some(mut me) = ws.deserialize_attachment::<Member>()? else { return Ok(()) };
         if me.gone {
             return Ok(());
@@ -436,40 +766,86 @@ impl Room {
             storage.put("tick", tick.to_string()).await?;
         }
         let rest = self.members(Some(ws));
-        // Their special role leaves with them.
-        let mut roles: Map<String, Value> = storage
-            .get::<String>("roles")
-            .await?
-            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-            .and_then(|v| v.as_object().cloned())
-            .unwrap_or_default();
-        let role_taken = roles.remove(&me.id).is_some();
-        if role_taken {
+        // Their special role and flair leave with them (saved to the tombstone).
+        let mut roles = load_map(&storage, "roles").await?;
+        let mut flairs = load_map(&storage, "flairs").await?;
+        let role_taken = roles.remove(&me.id);
+        let flair_taken = flairs.remove(&me.id);
+        if role_taken.is_some() {
             storage.put("roles", serde_json::to_string(&Value::Object(roles.clone()))?).await?;
+        }
+        if flair_taken.is_some() {
+            storage.put("flairs", serde_json::to_string(&Value::Object(flairs.clone()))?).await?;
+        }
+        let mut muted = load_map(&storage, "muted").await?;
+        if muted.remove(&me.id).is_some() {
+            storage.put("muted", serde_json::to_string(&Value::Object(muted))?).await?;
+        }
+        if !intentional && is_token(&me.token) {
+            let mut tombs = load_map(&storage, "tombs").await?;
+            tombs.insert(
+                me.token.clone(),
+                json!({
+                    "id": me.id, "name": me.name, "joined": me.joined,
+                    "role": role_taken, "flair": flair_taken, "expires": now() + TOMB_MS,
+                }),
+            );
+            storage.put("tombs", serde_json::to_string(&Value::Object(tombs))?).await?;
         }
         self.report("leave", rest.len()).await;
         if rest.is_empty() {
             meta.empty_since = Some(now());
+            if meta.host == me.id {
+                meta.host_away_since = Some(now());
+            }
             storage.put("meta", &meta).await?;
             storage.set_alarm(GRACE_MS).await?;
             return Ok(());
         }
+        let mut stripped = false;
         if meta.host == me.id {
-            meta.host = rest[0].1.id.clone();
+            if intentional {
+                meta.host = rest[0].1.id.clone();
+                meta.epoch += 1;
+                meta.host_away_since = None;
+                stripped = roles.remove(&meta.host).is_some();
+                if stripped {
+                    storage.put("roles", serde_json::to_string(&Value::Object(roles.clone()))?).await?;
+                }
+            } else {
+                meta.host_away_since = Some(now());
+                storage.set_alarm(HOST_GRACE_MS).await?;
+            }
             storage.put("meta", &meta).await?;
         }
-        let update = json!({ "t": "members", "host": meta.host, "members": member_list(&rest) }).to_string();
+        let update = self.members_update(&meta, &member_list(&rest));
         for (other, _) in &rest {
             send_text(other, &update);
         }
-        if role_taken {
+        if role_taken.is_some() || stripped {
             let frame = json!({ "t": "roles", "roles": roles }).to_string();
+            for (other, _) in &rest {
+                send_text(other, &frame);
+            }
+        }
+        if flair_taken.is_some() {
+            let frame = json!({ "t": "flairs", "flairs": Value::Object(flairs) }).to_string();
             for (other, _) in &rest {
                 send_text(other, &frame);
             }
         }
         Ok(())
     }
+}
+
+/// A stored JSON object map (roles, flairs, tombs, …), empty when absent.
+async fn load_map(storage: &Storage, key: &str) -> Result<Map<String, Value>> {
+    Ok(storage
+        .get::<String>(key)
+        .await?
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default())
 }
 
 fn now() -> f64 {
@@ -502,7 +878,51 @@ fn random_id() -> String {
 
 /// A special role the host can give a member: `dj` or `vip`.
 fn valid_role(role: &str) -> bool {
-    matches!(role, "queen")
+    matches!(role, "queen" | "dj" | "mod" | "vip")
+}
+
+/// The one flair a member can give themselves (`partner` is never host-given).
+fn valid_flair(flair: &str) -> bool {
+    flair == "partner"
+}
+
+fn token_id() -> String {
+    (0..24)
+        .map(|_| ALPHABET[(js_sys::Math::random() * ALPHABET.len() as f64) as usize % ALPHABET.len()] as char)
+        .collect()
+}
+
+fn is_token(s: &str) -> bool {
+    s.len() == 24 && s.bytes().all(|b| ALPHABET.contains(&b))
+}
+
+fn valid_vibe(vibe: &str) -> bool {
+    matches!(vibe, "" | "chill" | "hype" | "karaoke" | "study" | "workout")
+}
+
+fn valid_reaction(e: &str) -> bool {
+    matches!(e, "❤️" | "🔥" | "👏" | "🎉" | "😂")
+}
+
+fn clean_line(raw: &str, max: usize) -> String {
+    raw.chars().filter(|c| !c.is_control()).collect::<String>().trim().chars().take(max).collect()
+}
+
+fn default_party() -> Value {
+    json!({ "name": "", "topic": "", "vibe": "", "locked": false, "max_members": 16, "slowmode": 0, "approval": false })
+}
+
+/// A party-settings object as it may be stored (mirrors the standalone relay).
+fn clean_party(raw: &Value) -> Value {
+    let name = raw.get("name").and_then(Value::as_str).map(|s| clean_line(s, 32)).unwrap_or_default();
+    let topic = raw.get("topic").and_then(Value::as_str).map(|s| clean_line(s, 80)).unwrap_or_default();
+    let vibe = raw.get("vibe").and_then(Value::as_str).filter(|v| valid_vibe(v)).unwrap_or_default();
+    let locked = raw.get("locked").and_then(Value::as_bool).unwrap_or(false);
+    let max_members = raw.get("max_members").and_then(Value::as_u64).unwrap_or(16).clamp(2, 16);
+    let slow = raw.get("slowmode").and_then(Value::as_u64).unwrap_or(0);
+    let slowmode = if [0, 5, 10, 30].contains(&slow) { slow } else { 0 };
+    let approval = raw.get("approval").and_then(Value::as_bool).unwrap_or(false);
+    json!({ "name": name, "topic": topic, "vibe": vibe, "locked": locked, "max_members": max_members, "slowmode": slowmode, "approval": approval })
 }
 
 /// A chat line as it may be shown: control characters out, trimmed, at most
@@ -562,6 +982,12 @@ fn valid_cmd(cmd: &mut Value) -> Option<&str> {
         "add" | "next" => cmd.get_mut("track").is_some_and(clean_track),
         "seek" => is_num(cmd.get("pos")),
         "jump" => is_num(cmd.get("index")),
+        "remove" | "love" => cmd.get("entry").and_then(Value::as_str).is_some_and(plain_id),
+        "move" => {
+            cmd.get("entry").and_then(Value::as_str).is_some_and(plain_id)
+                && cmd.get("after").is_some_and(|v| v.is_null() || v.as_str().is_some_and(plain_id))
+        }
+        "voteskip" => true,
         "toggle" | "skip" | "prev" => true,
         _ => false,
     };
@@ -961,8 +1387,16 @@ mod tests {
         assert!(!plain_id("has space"));
         assert!(!plain_id("../x"));
         assert!(!plain_id(&"x".repeat(65)));
-        assert!(valid_role("queen"));
-        assert!(!valid_role("king") && !valid_role("dj") && !valid_role("vip") && !valid_role(""));
+        assert!(valid_role("queen") && valid_role("dj") && valid_role("mod") && valid_role("vip"));
+        assert!(!valid_role("king") && !valid_role("partner") && !valid_role(""));
+        assert!(valid_flair("partner") && !valid_flair("dj"));
+        assert!(is_token(&"A".repeat(24)) && !is_token("short"));
+        assert!(valid_reaction("🎉") && !valid_reaction("💀"));
+        let party = clean_party(&json!({ "name": "  hi\u{7}  ", "vibe": "bogus", "max_members": 99, "slowmode": 7 }));
+        assert_eq!(party["name"], "hi");
+        assert_eq!(party["vibe"], "");
+        assert_eq!(party["max_members"], 16);
+        assert_eq!(party["slowmode"], 0);
     }
 
     #[test]

@@ -67,18 +67,82 @@ pub struct Member {
     pub name: String,
 }
 
-/// The one special role the host can give a member: the Queen, shown with
-/// her own icon and color in the room. The host is the King and keeps the
-/// crown, so a room has exactly two roles, never more.
+/// The special roles the host can give a member. The host is the King and
+/// keeps the crown; the Queen is the original cosmetic role. DJ and Mod
+/// steer playback, Mod also moderates, VIP skips the queue cap.
 pub const ROLE_QUEEN: &str = "queen";
+pub const ROLE_DJ: &str = "dj";
+pub const ROLE_MOD: &str = "mod";
+pub const ROLE_VIP: &str = "vip";
+/// The one self-set flair: never host-given, it lives in its own map and
+/// grants no powers.
+pub const FLAIR_PARTNER: &str = "partner";
 
 pub fn role_known(role: &str) -> bool {
-    role == ROLE_QUEEN
+    matches!(role, ROLE_QUEEN | ROLE_DJ | ROLE_MOD | ROLE_VIP)
 }
 
 /// The roles worth keeping from a relay's map: known ones, for members still here.
 fn clean_roles(roles: HashMap<String, String>) -> HashMap<String, String> {
     roles.into_iter().filter(|(_, role)| role_known(role)).collect()
+}
+
+/// The flairs worth keeping: a member's own `partner` badge and nothing else.
+fn clean_flairs(flairs: HashMap<String, String>) -> HashMap<String, String> {
+    flairs.into_iter().filter(|(_, flair)| flair == FLAIR_PARTNER).collect()
+}
+
+/// Party identity and limits, set by the host or a Mod, kept by the relay.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartyMeta {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub topic: String,
+    #[serde(default)]
+    pub vibe: String,
+    #[serde(default)]
+    pub locked: bool,
+    #[serde(default = "party_max_default")]
+    pub max_members: u32,
+    #[serde(default)]
+    pub slowmode: u32,
+    #[serde(default)]
+    pub approval: bool,
+}
+
+fn party_max_default() -> u32 {
+    16
+}
+
+impl Default for PartyMeta {
+    fn default() -> Self {
+        Self { name: String::new(), topic: String::new(), vibe: String::new(), locked: false, max_members: 16, slowmode: 0, approval: false }
+    }
+}
+
+pub fn vibe_known(vibe: &str) -> bool {
+    matches!(vibe, "" | "chill" | "hype" | "karaoke" | "study" | "workout")
+}
+
+/// A party-settings object as it may be shown: lines cleaned and capped,
+/// vibe from the allowlist, numbers clamped (mirrors the relays).
+pub fn clean_party(mut p: PartyMeta) -> PartyMeta {
+    let line = |s: &str, max: usize| s.chars().filter(|c| !c.is_control()).collect::<String>().trim().chars().take(max).collect::<String>();
+    p.name = line(&p.name, 32);
+    p.topic = line(&p.topic, 80);
+    if !vibe_known(&p.vibe) {
+        p.vibe = String::new();
+    }
+    p.max_members = p.max_members.clamp(2, 16);
+    if ![0, 5, 10, 30].contains(&p.slowmode) {
+        p.slowmode = 0;
+    }
+    p
+}
+
+pub fn reaction_known(e: &str) -> bool {
+    matches!(e, "❤️" | "🔥" | "👏" | "🎉" | "😂")
 }
 
 /// An added occurrence of a song in the room's queue.
@@ -116,6 +180,19 @@ pub struct RoomState {
     /// Set by the host. Missing (older hosts): the old fixed cap.
     #[serde(default)]
     pub guest_waiting: GuestCap,
+    /// Queue order mode ("added" | "by_listener"), so a promoted guest
+    /// keeps hosting the way the room was hosted. Missing: "added".
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub order: String,
+    /// The latest Play-next entry id, for the same reason.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_entry: Option<String>,
+    /// Repeat mode ("off" | "all" | "one") for host-migration continuity.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub repeat_mode: String,
+    /// Song loves by queue-entry id (counts only; the host keeps voters).
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub loves: HashMap<String, u32>,
 }
 
 /// Songs one guest may have waiting in the queue at once. Sent as a number, or `null`
@@ -196,6 +273,15 @@ pub enum Cmd {
     Prev,
     Seek { pos: u64 },
     Jump { index: usize },
+    /// Remove a queued song by entry id (host/Mod, or its owner).
+    Remove { entry: String },
+    /// Move a queued song after entry `after` (None: to the front of the
+    /// upcoming songs). Same powers as Remove.
+    Move { entry: String, after: Option<String> },
+    /// Toggle a love on a queued song.
+    Love { entry: String },
+    /// Vote to skip the current song.
+    VoteSkip,
 }
 
 impl Cmd {
@@ -205,18 +291,51 @@ impl Cmd {
     }
 }
 
+/// What a welcome brings (boxed in `Event::Welcome`: it dwarfs the rest).
+#[derive(Debug)]
+pub struct WelcomeData {
+    pub you: String,
+    pub host: String,
+    pub control: bool,
+    pub queue: bool,
+    pub members: Vec<Member>,
+    pub roles: HashMap<String, String>,
+    pub flairs: HashMap<String, String>,
+    pub party: PartyMeta,
+    pub presence: HashMap<String, String>,
+    pub pinned: Option<ChatMessage>,
+    pub epoch: u64,
+    pub host_away: bool,
+    pub chat: Vec<ChatMessage>,
+}
+
 #[derive(Debug)]
 pub enum Event {
     /// Joined (or rejoined after a dropped connection).
-    Welcome { you: String, host: String, control: bool, queue: bool, members: Vec<Member>, roles: HashMap<String, String>, chat: Vec<ChatMessage> },
-    Members { host: String, members: Vec<Member> },
+    Welcome(Box<WelcomeData>),
+    Members { host: String, members: Vec<Member>, epoch: u64, host_away: bool },
     /// The host's special roles, by member id (everyone gets the whole map).
     Roles { roles: HashMap<String, String> },
+    /// Self-set flairs (partner), by member id.
+    Flairs { flairs: HashMap<String, String> },
+    /// Party name/topic/vibe/limits.
+    Party { party: PartyMeta },
+    /// A member's playback presence (playing|paused|buffering).
+    Presence { id: String, state: String },
+    /// A live reaction burst (ephemeral; nothing is stored).
+    React { name: String, emoji: String },
+    /// A member was muted until the relay time `until` (ms).
+    Muted { id: String, until: i64 },
+    /// A host/Mod cleared the chat (history included).
+    ChatClear,
+    /// The pinned chat line, or None when unpinned.
+    Pin(Option<ChatMessage>),
     /// What guests may do: control playback, add songs.
     Control { on: bool, queue: bool },
     /// The host's state; `Instant` is when (locally) playback was at `state.pos`.
-    State(RoomState, Instant),
-    Tick(Tick, Instant),
+    /// The trailing epoch is the relay's host-change counter.
+    State(RoomState, Instant, u64),
+    Tick(Tick, Instant, u64),
     /// For the host: a guest's request.
     Req { from: String, name: String, cmd: Cmd },
     /// A line of room chat, the sender's own included (the relay echoes it).
@@ -259,7 +378,7 @@ impl Jam {
         let (out_tx, out_rx) = mpsc::unbounded_channel();
         let (ev_tx, ev_rx) = unbounded();
         let wake = backend.clone();
-        let task = Conn { code: code.clone(), create, name, events: ev_tx, wake: Arc::new(move || wake.wake()), offset: Arc::new(AtomicI64::new(0)) };
+        let task = Conn { code: code.clone(), create, name, events: ev_tx, wake: Arc::new(move || wake.wake()), offset: Arc::new(AtomicI64::new(0)), resume_token: None };
         backend.spawn(task.run(out_rx));
         Jam { code, out: out_tx, events: ev_rx }
     }
@@ -313,6 +432,58 @@ impl Jam {
         self.send(serde_json::json!({ "t": "role", "id": member, "role": role }));
     }
 
+    /// Show (or hide) my own Partner flair. Only ever applies to me.
+    pub fn set_flair(&self, partner: bool) {
+        let role: Option<&str> = partner.then_some(FLAIR_PARTNER);
+        self.send(serde_json::json!({ "t": "flair", "flair": role }));
+    }
+
+    /// Host/Mod: set the party name/topic/vibe/limits.
+    pub fn set_party(&self, party: &PartyMeta) {
+        self.send(serde_json::json!({ "t": "party", "party": party }));
+    }
+
+    /// Host: hand the crown to a member (host migration, manual path).
+    pub fn transfer(&self, member: &str) {
+        self.send(serde_json::json!({ "t": "transfer", "id": member }));
+    }
+
+    /// Host/Mod: mute a member for `secs` seconds.
+    pub fn mute(&self, member: &str, secs: u32) {
+        self.send(serde_json::json!({ "t": "mute", "id": member, "secs": secs }));
+    }
+
+    /// Host/Mod: remove a member from the party.
+    pub fn kick(&self, member: &str) {
+        self.send(serde_json::json!({ "t": "kick", "id": member }));
+    }
+
+    /// Host/Mod: clear the room chat, history included.
+    pub fn clear_chat(&self) {
+        self.send(serde_json::json!({ "t": "chatclear" }));
+    }
+
+    /// Host/Mod: pin a chat line by id, or unpin with None.
+    pub fn pin(&self, id: Option<&str>) {
+        self.send(serde_json::json!({ "t": "pin", "id": id }));
+    }
+
+    /// A reaction burst, if `emoji` is one the relay allows.
+    pub fn react(&self, emoji: &str) -> bool {
+        if !reaction_known(emoji) {
+            return false;
+        }
+        self.send(serde_json::json!({ "t": "react", "e": emoji }));
+        true
+    }
+
+    /// My playback presence (sent only when it changes).
+    pub fn presence(&self, state: &str) {
+        if matches!(state, "playing" | "paused" | "buffering") {
+            self.send(serde_json::json!({ "t": "presence", "s": state }));
+        }
+    }
+
     /// Host: let guests control playback (`on`) and add songs (`queue`).
     pub fn set_control(&self, on: bool, queue: bool) {
         self.send(serde_json::json!({ "t": "control", "on": on, "queue": queue }));
@@ -340,6 +511,8 @@ impl Drop for Jam {
 
 #[derive(Deserialize)]
 #[serde(tag = "t", rename_all = "lowercase")]
+// One transient wire message at a time; the welcome dwarfs the rest.
+#[allow(clippy::large_enum_variant)]
 enum In {
     Welcome {
         you: String,
@@ -351,15 +524,63 @@ enum In {
         #[serde(default)]
         roles: HashMap<String, String>,
         #[serde(default)]
+        flairs: HashMap<String, String>,
+        #[serde(default)]
+        party: PartyMeta,
+        #[serde(default)]
+        presence: HashMap<String, String>,
+        #[serde(default)]
+        pinned: Option<ChatMessage>,
+        #[serde(default)]
+        epoch: u64,
+        #[serde(default)]
+        host_away: bool,
+        #[serde(default)]
+        resume: String,
+        #[serde(default)]
         chat: Vec<ChatMessage>,
         state: Option<Stamped<RoomState>>,
         tick: Option<Stamped<Tick>>,
         now: i64,
     },
-    Members { host: String, members: Vec<Member> },
+    Members {
+        host: String,
+        members: Vec<Member>,
+        #[serde(default)]
+        epoch: u64,
+        #[serde(default)]
+        host_away: bool,
+    },
     Roles {
         #[serde(default)]
         roles: HashMap<String, String>,
+    },
+    Flairs {
+        #[serde(default)]
+        flairs: HashMap<String, String>,
+    },
+    Party {
+        #[serde(default)]
+        party: PartyMeta,
+    },
+    Presence {
+        id: String,
+        s: String,
+    },
+    React {
+        name: String,
+        #[serde(rename = "e")]
+        emoji: String,
+    },
+    Muted {
+        id: String,
+        #[serde(default)]
+        until: i64,
+    },
+    ChatClear,
+    Pin {
+        #[serde(default)]
+        msg: Option<ChatMessage>,
     },
     Control {
         on: bool,
@@ -380,20 +601,28 @@ impl In {
     /// fails, since a queue missing a song would no longer match its index.
     fn checked(self) -> Option<Self> {
         Some(match self {
-            In::Welcome { you, host, control, queue, members, roles, chat, state, tick, now } => {
+            In::Welcome { you, host, control, queue, members, roles, flairs, party, presence, pinned, epoch, host_away, resume, chat, state, tick, now } => {
                 let roles = clean_roles(roles);
+                let flairs = clean_flairs(flairs);
+                let party = clean_party(party);
+                let presence = presence.into_iter().filter(|(_, s)| matches!(s.as_str(), "playing" | "paused" | "buffering")).collect();
+                let pinned = pinned.and_then(checked_chat);
                 let state = match state {
-                    Some(s) => Some(Stamped { v: s.v.checked()?, ts: s.ts }),
+                    Some(s) => Some(Stamped { v: s.v.checked()?, ts: s.ts, epoch: s.epoch }),
                     None => None,
                 };
                 let chat = chat.into_iter().filter_map(checked_chat).collect();
-                In::Welcome { you, host, control, queue, members, roles, chat, state, tick, now }
+                In::Welcome { you, host, control, queue, members, roles, flairs, party, presence, pinned, epoch, host_away, resume, chat, state, tick, now }
             }
-            In::State(s) => In::State(Stamped { v: s.v.checked()?, ts: s.ts }),
+            In::State(s) => In::State(Stamped { v: s.v.checked()?, ts: s.ts, epoch: s.epoch }),
             In::Req { from, name, cmd: Cmd::Add { track } } => In::Req { from, name, cmd: Cmd::Add { track: peer_track(track)? } },
             In::Req { from, name, cmd: Cmd::Next { track } } => In::Req { from, name, cmd: Cmd::Next { track: peer_track(track)? } },
             In::Chat(m) => In::Chat(checked_chat(m)?),
             In::Roles { roles } => In::Roles { roles: clean_roles(roles) },
+            In::Flairs { flairs } => In::Flairs { flairs: clean_flairs(flairs) },
+            In::Party { party } => In::Party { party: clean_party(party) },
+            In::React { ref emoji, .. } if !reaction_known(emoji) => return None,
+            In::Pin { msg } => In::Pin { msg: msg.and_then(checked_chat) },
             m => m,
         })
     }
@@ -452,6 +681,9 @@ struct Stamped<T> {
     #[serde(flatten)]
     v: T,
     ts: i64,
+    /// The relay's host-change counter (older relays send none: 0).
+    #[serde(default)]
+    epoch: u64,
 }
 
 fn yes() -> bool {
@@ -476,6 +708,9 @@ struct Conn {
     wake: Arc<dyn Fn() + Send + Sync>,
     /// Server clock minus ours, in ms.
     offset: Arc<AtomicI64>,
+    /// The relay's resume token from the last welcome: presenting it on a
+    /// reconnect lands back on the same member id (host migration).
+    resume_token: Option<String>,
 }
 
 impl Conn {
@@ -533,7 +768,11 @@ impl Conn {
     async fn session(&mut self, out: &mut mpsc::UnboundedReceiver<Out>) -> End {
         let base = std::env::var("YTM_JAM_SERVER").unwrap_or_else(|_| SERVER.to_owned());
         let create = if self.create { "1" } else { "0" };
-        let url = url::Url::parse_with_params(&format!("{}/jam/{}", base.trim_end_matches('/'), self.code), [("create", create), ("name", &self.name), ("v", "1")]);
+        let mut params: Vec<(&str, &str)> = vec![("create", create), ("name", &self.name), ("v", "1")];
+        if let Some(token) = &self.resume_token {
+            params.push(("resume", token.as_str()));
+        }
+        let url = url::Url::parse_with_params(&format!("{}/jam/{}", base.trim_end_matches('/'), self.code), params);
         // Through the proxy setting, like everything else.
         let connect = async {
             let u = url?;
@@ -603,31 +842,59 @@ impl Conn {
                         continue;
                     };
                     match m {
-                        In::Welcome { you, host, control, queue, members, roles, chat, state, tick, now } => {
+                        In::Welcome { you, host, control, queue, members, roles, flairs, party, presence, pinned, epoch, host_away, resume, chat, state, tick, now } => {
                             // A first guess until the pings answer.
                             self.offset.store(now - (crate::unix_ms() as i64), Ordering::Relaxed);
                             pings_left = 5;
                             self.create = false;
-                            self.emit(Event::Welcome { you, host, control, queue, members, roles: clean_roles(roles), chat });
+                            if !resume.is_empty() {
+                                self.resume_token = Some(resume.clone());
+                            }
+                            self.emit(Event::Welcome(Box::new(WelcomeData {
+                                you,
+                                host,
+                                control,
+                                queue,
+                                members,
+                                roles: clean_roles(roles),
+                                flairs: clean_flairs(flairs),
+                                party: clean_party(party),
+                                presence,
+                                pinned,
+                                epoch,
+                                host_away,
+                                chat,
+                            })));
                             if let Some(s) = state {
                                 let at = self.local_instant(s.ts);
-                                self.emit(Event::State(s.v, at));
+                                let epoch = s.epoch;
+                                self.emit(Event::State(s.v, at, epoch));
                             }
                             if let Some(t) = tick {
                                 let at = self.local_instant(t.ts);
-                                self.emit(Event::Tick(t.v, at));
+                                let epoch = t.epoch;
+                                self.emit(Event::Tick(t.v, at, epoch));
                             }
                         }
-                        In::Members { host, members } => self.emit(Event::Members { host, members }),
+                        In::Members { host, members, epoch, host_away } => self.emit(Event::Members { host, members, epoch, host_away }),
                         In::Roles { roles } => self.emit(Event::Roles { roles: clean_roles(roles) }),
+                        In::Flairs { flairs } => self.emit(Event::Flairs { flairs: clean_flairs(flairs) }),
+                        In::Party { party } => self.emit(Event::Party { party: clean_party(party) }),
+                        In::Presence { id, s } => self.emit(Event::Presence { id, state: s }),
+                        In::React { name, emoji, .. } => self.emit(Event::React { name, emoji }),
+                        In::Muted { id, until } => self.emit(Event::Muted { id, until }),
+                        In::ChatClear => self.emit(Event::ChatClear),
+                        In::Pin { msg } => self.emit(Event::Pin(msg)),
                         In::Control { on, queue } => self.emit(Event::Control { on, queue }),
                         In::State(s) => {
                             let at = self.local_instant(s.ts);
-                            self.emit(Event::State(s.v, at));
+                            let epoch = s.epoch;
+                            self.emit(Event::State(s.v, at, epoch));
                         }
                         In::Tick(t) => {
                             let at = self.local_instant(t.ts);
-                            self.emit(Event::Tick(t.v, at));
+                            let epoch = t.epoch;
+                            self.emit(Event::Tick(t.v, at, epoch));
                         }
                         In::Req { from, name, cmd } => self.emit(Event::Req { from, name, cmd }),
                         In::Chat(m) => self.emit(Event::Chat(m)),
@@ -643,10 +910,14 @@ impl Conn {
                                 "not_found" => crate::tr!("jam-not-found").to_owned(),
                                 "taken" => crate::tr!("jam-code-taken").to_owned(),
                                 "full" => crate::tr!("jam-full").to_owned(),
+                                "locked" => crate::tr!("jam-party-locked").to_owned(),
+                                "kicked" => crate::tr!("jam-kicked").to_owned(),
                                 // The relay says why in English: the reasons it gives, in the app's language.
                                 "denied" => match msg.as_deref() {
                                     Some("Only the host can control playback") => crate::tr!("jam-host-only-playback").to_owned(),
                                     Some("The host turned off adding songs") => crate::tr!("jam-adding-off").to_owned(),
+                                    Some("You're muted") => crate::tr!("jam-you-muted").to_owned(),
+                                    Some("Slowmode is on") => crate::tr!("jam-slowmode-on").to_owned(),
                                     Some(m) if !m.eq_ignore_ascii_case("only the host can do that") => m.to_owned(),
                                     _ => crate::tr!("jam-host-only").to_owned(),
                                 },
@@ -756,6 +1027,44 @@ mod tests {
         let Some(In::Welcome { chat, .. }) = m.checked() else { panic!("not a welcome") };
         assert_eq!(chat.len(), 1);
         assert_eq!(chat[0].text, "hi");
+    }
+
+    #[test]
+    fn party_roles_flairs_and_migration_fields_survive() {
+        // New host roles are kept; king/partner never arrive as roles.
+        let mut roles = HashMap::new();
+        roles.insert("a".to_owned(), "dj".to_owned());
+        roles.insert("b".to_owned(), "mod".to_owned());
+        roles.insert("c".to_owned(), "king".to_owned());
+        roles.insert("d".to_owned(), "partner".to_owned());
+        roles.insert("e".to_owned(), "bogus".to_owned());
+        let kept = clean_roles(roles);
+        assert_eq!(kept.len(), 2);
+        assert_eq!(kept.get("a").map(String::as_str), Some("dj"));
+        // Flairs keep only partner.
+        let mut flairs = HashMap::new();
+        flairs.insert("a".to_owned(), "partner".to_owned());
+        flairs.insert("b".to_owned(), "dj".to_owned());
+        assert_eq!(clean_flairs(flairs).len(), 1);
+        // Party settings are cleaned and clamped like the relays do.
+        let p = clean_party(PartyMeta { name: "  hi\u{7}  ".into(), vibe: "bogus".into(), max_members: 99, slowmode: 7, ..Default::default() });
+        assert_eq!(p.name, "hi");
+        assert_eq!(p.vibe, "");
+        assert_eq!(p.max_members, 16);
+        assert_eq!(p.slowmode, 0);
+        // An older host's state reads with the migration fields empty.
+        let s: RoomState = serde_json::from_str(r#"{"queue":[],"index":0,"by":{},"vid":"","pos":0,"playing":false}"#).unwrap();
+        assert_eq!((s.order.as_str(), s.next_entry.as_deref(), s.repeat_mode.as_str()), ("", None, ""));
+        assert!(s.loves.is_empty());
+        // Reactions: only the allowlist.
+        assert!(reaction_known("🔥") && !reaction_known("💀"));
+        let m: In = serde_json::from_str(r#"{"t":"react","from":"a","name":"Sam","e":"💀","ts":1}"#).unwrap();
+        assert!(m.checked().is_none());
+        let m: In = serde_json::from_str(r#"{"t":"react","from":"a","name":"Sam","e":"🔥","ts":1}"#).unwrap();
+        assert!(m.checked().is_some());
+        // The new commands parse.
+        let m: In = serde_json::from_str(r#"{"t":"req","from":"a","name":"Sam","cmd":{"k":"remove","entry":"e1"}}"#).unwrap();
+        assert!(matches!(m.checked(), Some(In::Req { cmd: Cmd::Remove { .. }, .. })));
     }
 
     #[test]

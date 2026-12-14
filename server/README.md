@@ -87,8 +87,9 @@ The client side is `src/jam.rs` (connection) and `src/ui/jam.rs` (sync). Here is
 - **Client to server**:
   - `ping {c}` is for clock sync.
   - Only the host can send `state`, `tick`, `control {on}` and `end`. Anyone else gets `denied`.
-  - `req {cmd}` is forwarded to the host. `add` and `next` are always allowed.
-    `toggle`, `skip`, `prev`, `seek` and `jump` need guest control on.
+  - `req {cmd}` is forwarded to the host. `toggle`, `skip`, `prev`, `seek` and
+    `jump` need guest control on (or a DJ/Mod role); `add` and `next` obey
+    the host's queue switch.
   - `chat {id, text}`: anyone may send. The relay strips control characters, trims
     and cuts the text to 500 characters (an empty result is `bad`), keeps the given
     `id` if it's a plain one (up to 64 letters, digits, `-` or `_`), stamps the
@@ -96,11 +97,38 @@ The client side is `src/jam.rs` (connection) and `src/ui/jam.rs` (sync). Here is
     from before chat get an unreadable message they skip; a chat line sent to an
     older relay gets `bad` ("unknown message type"), which newer clients show as
     "chat needs a newer server" and stay connected.
-  - `role {id, role}`: the host (the King) gives a member the one special
-    role, `queen` (shown with its own icon and color), or takes it away
-    with `role: null`.
-    Everyone gets the whole map as `roles`, late joiners get it in `welcome`,
-    and a role leaves with its member. Anyone else gets `denied`.
+  - `role {id, role}`: the host (the King) gives a member one special
+    role — `queen`, `dj`, `mod` or `vip` — or takes it away with
+    `role: null`. Everyone gets the whole map as `roles`, late joiners get
+    it in `welcome`, and a role leaves with its member. Anyone else gets
+    `denied`. DJ/Mod steering commands pass the `req` gate even when guest
+    control is off, and the host app re-checks the sender's role. VIP (and
+    DJ/Mod) skip the host's per-guest song cap.
+  - `flair {flair}`: a member shows their own `partner` badge (`null`
+    hides it). It only ever applies to the sender, lives in its own
+    `flairs` map, and grants nothing.
+  - `party {party}`: the host or a Mod sets the party name, topic, vibe
+    (allowlisted), lock, member cap, slowmode and request-approval flag.
+    A locked party refuses new joins (`locked`, close 4003) unless the
+    joiner presents a live resume token.
+  - `transfer {id}` (host only): hands the crown over. `mute {id, secs}`,
+    `kick {id}`, `chatclear` and `pin {id}` are host/Mod actions; a Mod
+    cannot touch the host, Queen, DJ or another Mod. A kick removes the
+    member and their resume tombstone, so they never resurrect.
+  - `react {e}` (allowlisted emoji, broadcast, never stored) and
+    `presence {s}` (`playing`/`paused`/`buffering`, broadcast on change).
+  - `req` kinds `remove`/`move` (by queue-entry id), `love` and
+    `voteskip` are forwarded to the host, who authorizes them (owner or
+    Mod for remove/move; love toggles, vote-skip needs a majority).
+  - Every `welcome` carries a single-use `resume` token. Presenting it
+    (`?resume=`) within two minutes of a drop rejoins on the same member
+    id — role, flair and queue ownership restored. A dropped *host* keeps
+    the crown for a 60-second migration grace (`host_away` in `members`);
+    after that the earliest-joined member takes over at the next *epoch*
+    (stamped on `state`/`tick`), their assigned role stripped. A
+    deliberate `bye` promotes at once. Note: guests only ever hold the
+    host's shared queue window (20 before, 100 after the playing song),
+    so a promoted host carries that window, not songs outside it.
   - `bye` leaves the room.
 - **Errors** are `not_found`, `taken`, `full` and `bad`. These close the socket with
   4004, 4009, 4029 and 4000. `rate`, `denied`, and `bad` for a single bad frame keep the
