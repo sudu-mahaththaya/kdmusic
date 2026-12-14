@@ -1,0 +1,16 @@
+# Nested git clones — each is its own repository, never committed here.
+#   upstream/     clone of grapedjuice/ytm-rs (+ local Jam work, pushed via fork/PR)
+#   upstream-pr/  contribution worktree for grapedjuice/ytm-rs
+upstream/
+upstream-pr/
+
+# Moved out as standalone sibling repos — see ../kdmusic (desktop) and
+# ../kdmusic-android (Android), github.com/sudu-mahaththaya/…
+
+# Rust / tooling junk
+target/
+**/*.rs.bk
+.DS_Store
+.idea/
+.vscode/
+*.log
