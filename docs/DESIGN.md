@@ -65,3 +65,8 @@ overdrawing.
   on their own lines so they never share space with the name.
 - Everything a role governs is enforced by the relay and re-checked by the
   host app; the UI is never the only gate (see `server/README.md`).
+- Approval parties assemble a "Join requests" card only while someone is
+  waiting; a waiting guest sees one plain line ("Waiting for the host to
+  let you in…"), not a spinner and an error. Queues assemble from the
+  shared window plus fetched slices — a promoted host shows the same
+  queue the room had, extended by whatever slices arrived in time.

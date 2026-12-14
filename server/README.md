@@ -120,15 +120,27 @@ The client side is `src/jam.rs` (connection) and `src/ui/jam.rs` (sync). Here is
   - `req` kinds `remove`/`move` (by queue-entry id), `love` and
     `voteskip` are forwarded to the host, who authorizes them (owner or
     Mod for remove/move; love toggles, vote-skip needs a majority).
+  - With `approval` on, a new guest's socket waits as *pending*: it gets
+    `pending_approval`, the host gets the `pending` list, and only
+    `ping`/`bye` pass. `admit {id, allow}` (host only) sends the welcome
+    (allow) or a `rejected` error and close (deny); unanswered requests
+    expire after a minute. Resume-token rejoins never wait.
+  - `window {from}` asks the host for a queue slice starting at an
+    absolute index; the host answers with `slice {to, off, slice}`
+    (host only, unicast, songs cleaned like a state's). Guests fetch
+    slices beyond their shared window so a promoted host carries the
+    whole queue. `window_from` on a state says where its window starts.
   - Every `welcome` carries a single-use `resume` token. Presenting it
     (`?resume=`) within two minutes of a drop rejoins on the same member
     id — role, flair and queue ownership restored. A dropped *host* keeps
     the crown for a 60-second migration grace (`host_away` in `members`);
     after that the earliest-joined member takes over at the next *epoch*
     (stamped on `state`/`tick`), their assigned role stripped. A
-    deliberate `bye` promotes at once. Note: guests only ever hold the
-    host's shared queue window (20 before, 100 after the playing song),
-    so a promoted host carries that window, not songs outside it.
+    deliberate `bye` promotes at once. Note: guests hold the host's shared
+    queue window (20 before, 100 after the playing song) plus whatever
+    slices they fetched beyond it (see `window` above); a promoted host
+    assembles the queue from the window and those slices, so songs past
+    both (e.g. added while they were fetching) don't carry over.
   - `bye` leaves the room.
 - **Errors** are `not_found`, `taken`, `full` and `bad`. These close the socket with
   4004, 4009, 4029 and 4000. `rate`, `denied`, and `bad` for a single bad frame keep the

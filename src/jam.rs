@@ -92,6 +92,27 @@ fn clean_flairs(flairs: HashMap<String, String>) -> HashMap<String, String> {
     flairs.into_iter().filter(|(_, flair)| flair == FLAIR_PARTNER).collect()
 }
 
+/// A would-be member the host hasn't admitted yet (approval parties).
+#[derive(Clone, Debug, Deserialize)]
+pub struct PendingMember {
+    pub id: String,
+    pub name: String,
+}
+
+/// One slice of the host's queue (host migration: a guest fetches slices
+/// beyond its shared window so it can host the whole queue if promoted).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct QueueSlice {
+    #[serde(default)]
+    pub queue: Vec<Track>,
+    #[serde(default)]
+    pub entries: Vec<Option<QueueEntry>>,
+    #[serde(default)]
+    pub by: HashMap<String, String>,
+    #[serde(default)]
+    pub owner: HashMap<String, String>,
+}
+
 /// Party identity and limits, set by the host or a Mod, kept by the relay.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PartyMeta {
@@ -193,6 +214,10 @@ pub struct RoomState {
     /// Song loves by queue-entry id (counts only; the host keeps voters).
     #[serde(default, skip_serializing_if = "HashMap::is_empty")]
     pub loves: HashMap<String, u32>,
+    /// Absolute index of `queue[0]` in the host's full queue, so guests
+    /// can fetch the slices beyond this window by absolute index.
+    #[serde(default)]
+    pub window_from: usize,
 }
 
 /// Songs one guest may have waiting in the queue at once. Sent as a number, or `null`
@@ -282,6 +307,8 @@ pub enum Cmd {
     Love { entry: String },
     /// Vote to skip the current song.
     VoteSkip,
+    /// Ask the host for the queue slice starting at absolute index `from`.
+    Window { from: usize },
 }
 
 impl Cmd {
@@ -326,6 +353,12 @@ pub enum Event {
     React { name: String, emoji: String },
     /// A member was muted until the relay time `until` (ms).
     Muted { id: String, until: i64 },
+    /// We're waiting for the host to admit us (approval party).
+    PendingApproval,
+    /// Join requests waiting for the host's admit, oldest first.
+    Pending(Vec<PendingMember>),
+    /// A slice of the host's queue, fetched for host migration.
+    Slice { off: usize, slice: QueueSlice },
     /// A host/Mod cleared the chat (history included).
     ChatClear,
     /// The pinned chat line, or None when unpinned.
@@ -446,6 +479,16 @@ impl Jam {
     /// Host: hand the crown to a member (host migration, manual path).
     pub fn transfer(&self, member: &str) {
         self.send(serde_json::json!({ "t": "transfer", "id": member }));
+    }
+
+    /// Host: admit a pending joiner, or turn them away.
+    pub fn admit(&self, member: &str, allow: bool) {
+        self.send(serde_json::json!({ "t": "admit", "id": member, "allow": allow }));
+    }
+
+    /// Host: send one guest a slice of the queue (`off` is absolute).
+    pub fn send_slice(&self, to: &str, off: usize, slice: &QueueSlice) {
+        self.send(serde_json::json!({ "t": "slice", "to": to, "off": off, "slice": slice }));
     }
 
     /// Host/Mod: mute a member for `secs` seconds.
@@ -577,6 +620,18 @@ enum In {
         #[serde(default)]
         until: i64,
     },
+    #[serde(rename = "pending_approval")]
+    PendingApproval,
+    Pending {
+        #[serde(default)]
+        pending: Vec<PendingMember>,
+    },
+    Slice {
+        #[serde(default)]
+        off: usize,
+        #[serde(default)]
+        slice: QueueSlice,
+    },
     ChatClear,
     Pin {
         #[serde(default)]
@@ -623,6 +678,24 @@ impl In {
             In::Party { party } => In::Party { party: clean_party(party) },
             In::React { ref emoji, .. } if !reaction_known(emoji) => return None,
             In::Pin { msg } => In::Pin { msg: msg.and_then(checked_chat) },
+            In::Pending { pending } => In::Pending {
+                pending: pending
+                    .into_iter()
+                    .filter(|m| !m.id.is_empty())
+                    .map(|mut m| {
+                        m.name = m.name.chars().filter(|c| !c.is_control()).collect::<String>().trim().chars().take(32).collect();
+                        m
+                    })
+                    .collect(),
+            },
+            In::Slice { off, mut slice } => {
+                if !slice.entries.is_empty() && slice.entries.len() != slice.queue.len() {
+                    return None;
+                }
+                let queue = slice.queue.into_iter().map(peer_track).collect::<Option<Vec<_>>>()?;
+                slice.queue = queue;
+                In::Slice { off, slice }
+            }
             m => m,
         })
     }
@@ -883,6 +956,9 @@ impl Conn {
                         In::Presence { id, s } => self.emit(Event::Presence { id, state: s }),
                         In::React { name, emoji, .. } => self.emit(Event::React { name, emoji }),
                         In::Muted { id, until } => self.emit(Event::Muted { id, until }),
+                        In::PendingApproval => self.emit(Event::PendingApproval),
+                        In::Pending { pending } => self.emit(Event::Pending(pending)),
+                        In::Slice { off, slice } => self.emit(Event::Slice { off, slice }),
                         In::ChatClear => self.emit(Event::ChatClear),
                         In::Pin { msg } => self.emit(Event::Pin(msg)),
                         In::Control { on, queue } => self.emit(Event::Control { on, queue }),
@@ -911,6 +987,7 @@ impl Conn {
                                 "taken" => crate::tr!("jam-code-taken").to_owned(),
                                 "full" => crate::tr!("jam-full").to_owned(),
                                 "locked" => crate::tr!("jam-party-locked").to_owned(),
+                                "rejected" => crate::tr!("jam-join-denied").to_owned(),
                                 "kicked" => crate::tr!("jam-kicked").to_owned(),
                                 // The relay says why in English: the reasons it gives, in the app's language.
                                 "denied" => match msg.as_deref() {
@@ -1065,6 +1142,15 @@ mod tests {
         // The new commands parse.
         let m: In = serde_json::from_str(r#"{"t":"req","from":"a","name":"Sam","cmd":{"k":"remove","entry":"e1"}}"#).unwrap();
         assert!(matches!(m.checked(), Some(In::Req { cmd: Cmd::Remove { .. }, .. })));
+        // Pending joins and queue slices parse; a slice with a bad song drops.
+        let m: In = serde_json::from_str(r#"{"t":"pending","pending":[{"id":"x1","name":" Sam "}]}"#).unwrap();
+        assert!(matches!(m.checked(), Some(In::Pending { ref pending }) if pending.len() == 1 && pending[0].name == "Sam"));
+        let m: In = serde_json::from_str(r#"{"t":"slice","off":100,"slice":{"queue":[{"id":"dQw4w9WgXcQ","title":"x","artists":[],"thumbs":[]}],"entries":[null],"by":{},"owner":{}}}"#).unwrap();
+        assert!(matches!(m.checked(), Some(In::Slice { off: 100, .. })));
+        let m: In = serde_json::from_str(r#"{"t":"slice","off":0,"slice":{"queue":[{"id":"../x","title":"x","artists":[],"thumbs":[]}],"entries":[],"by":{},"owner":{}}}"#).unwrap();
+        assert!(m.checked().is_none());
+        let m: In = serde_json::from_str(r#"{"t":"req","from":"a","name":"Sam","cmd":{"k":"window","from":200}}"#).unwrap();
+        assert!(matches!(m.checked(), Some(In::Req { cmd: Cmd::Window { from: 200 }, .. })));
     }
 
     #[test]

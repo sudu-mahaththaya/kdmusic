@@ -36,8 +36,9 @@ cat > "$dir/README.md" <<'EOF'
 ![KD Music logo](kdmusic.png)
 
 A native, fast YouTube Music desktop client in Rust — no browser, no
-Electron. KD Music adds room chat and the King & Queen roles to Listen
-Together (Jam), and ships as one easy all-in-one pack.
+Electron. KD Music adds room chat and party roles (King, Queen, DJ,
+Mod, VIP, Partner) to Listen Together (Jam), and ships as one easy
+all-in-one pack.
 
 ## Install on your device
 
@@ -55,9 +56,11 @@ Full guide with pictures: https://sudu-mahaththaya.github.io/kdmusic/site/#insta
 
 ## Listen together
 
-Host a room, share the 6-letter code (or the copy-link), and friends
-join from their KD Music — anywhere. Chat is built in. The host is the
-King; he can crown one special person as his Queen from the People list.
+Host a party, share the 6-letter code (or the copy-link), and friends
+join from their KD Music — anywhere. Chat, reactions and roles are
+built in: the host is the King; he can crown a Queen, hand the decks
+to a DJ, appoint a Mod, VIP someone, or let the party approve join
+requests. Anyone can show a Partner badge of their own.
 
 ## Credits
 
@@ -83,10 +86,12 @@ PORTABLE: run ./start.sh
   connected to it, and stops the relay when you close the app.
   No install needed; delete the folder to remove it.
 
-Listen together rooms have chat, and just two lovely roles: the
-host is the King, and he can crown one special person as his
-Queen — click Queen on her in the People list. The pink heart
-badge shows in the list and in chat.
+Listen together parties have chat and reactions, and roles for
+everyone: the host is the King, he can crown a Queen, hand the
+decks to a DJ, appoint a Mod or VIP someone from the People list,
+and anyone can show a Partner badge. Badges show in the list and
+in chat. If the host drops, the party waits for them — then the
+longest-waiting guest takes over.
 
 Just the app: ./kdmusic  (talks to the public relay by itself;
 music playback never needs a server)

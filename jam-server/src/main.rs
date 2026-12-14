@@ -43,6 +43,9 @@ const CHAT_HISTORY: usize = 50;
 type OutTx = mpsc::UnboundedSender<String>;
 /// A kick's result: who to tell, the kicked member's channel, the frames.
 type KickOutcome = Result<(Vec<OutTx>, Option<OutTx>, Vec<String>), &'static str>;
+/// An admit's result: the welcome channel, who to tell, the frames, the
+/// rejected channel, the welcome frame itself.
+type AdmitOutcome = Result<(Option<OutTx>, Vec<OutTx>, Vec<String>, Option<OutTx>, String), &'static str>;
 type WsStream = WebSocketStream<TcpStream>;
 type WsSink = futures_util::stream::SplitSink<WsStream, Message>;
 
@@ -215,6 +218,18 @@ fn valid_state(m: &mut Map<String, Value>) -> bool {
         && m.get("by").is_some_and(Value::is_object)
 }
 
+/// A queue slice as members may pass it on: every song checked like a
+/// state's, attribution maps objects when present.
+fn clean_slice(s: &mut Value) -> bool {
+    let Some(s) = s.as_object_mut() else { return false };
+    s.get_mut("queue")
+        .and_then(Value::as_array_mut)
+        .is_some_and(|q| q.iter_mut().all(clean_track))
+        && s.get("entries").is_none_or(|e| e.as_array().is_some_and(|a| a.iter().all(|x| x.is_null() || x.is_object())))
+        && s.get("by").is_none_or(Value::is_object)
+        && s.get("owner").is_none_or(Value::is_object)
+}
+
 /// Returns the command kind if the command is well formed.
 fn valid_cmd(cmd: &mut Value) -> Option<String> {
     let ok = match cmd.get("k")?.as_str()? {
@@ -229,6 +244,7 @@ fn valid_cmd(cmd: &mut Value) -> Option<String> {
                 && cmd.get("after").is_some_and(|v| v.is_null() || v.as_str().is_some_and(plain_id))
         }
         "voteskip" => true,
+        "window" => cmd.get("from").and_then(Value::as_u64).is_some(),
         "toggle" | "skip" | "prev" => true,
         _ => false,
     };
@@ -299,6 +315,14 @@ struct Member {
     last_chat: i64,
 }
 
+/// A would-be member waiting for the host's admit (approval parties).
+struct Pending {
+    id: String,
+    name: String,
+    tx: OutTx,
+    token: String,
+}
+
 /// Who a dropped member was, kept briefly so a resume-token rejoin lands
 /// back on the same id (roles/flairs/queue ownership included).
 struct Tomb {
@@ -332,6 +356,8 @@ struct Room {
     pinned: Option<Value>,
     /// Resume tokens of recently dropped members.
     tombs: HashMap<String, Tomb>,
+    /// Would-be members waiting for the host's admit (approval parties).
+    pending: Vec<Pending>,
     /// Bumped on every host change, stamped onto state/tick frames.
     epoch: u64,
     /// When the host's socket vanished (migration grace running).
@@ -357,6 +383,7 @@ impl Room {
             muted: Map::new(),
             pinned: None,
             tombs: HashMap::new(),
+            pending: Vec::new(),
             epoch: 0,
             host_away_since: None,
             seq: 0,
@@ -366,6 +393,23 @@ impl Room {
 
     fn role_of(&self, id: &str) -> Option<&str> {
         self.roles.get(id).and_then(Value::as_str)
+    }
+
+    fn pending_frame(&self) -> String {
+        let pending: Vec<Value> = self.pending.iter().map(|p| json!({ "id": p.id, "name": p.name })).collect();
+        json!({ "t": "pending", "pending": pending }).to_string()
+    }
+
+    fn welcome_frame(&self, member: &Member, now: i64) -> String {
+        json!({
+            "t": "welcome", "you": member.id, "host": self.host, "control": self.control,
+            "queue": !self.no_queue, "members": self.member_list(),
+            "roles": Value::Object(self.roles.clone()), "flairs": Value::Object(self.flairs.clone()),
+            "party": self.party, "presence": Value::Object(self.presence.clone()), "pinned": self.pinned,
+            "epoch": self.epoch, "host_away": self.host_away_since.is_some(), "resume": member.token,
+            "chat": self.chat, "state": self.state, "tick": self.tick, "now": now,
+        })
+        .to_string()
     }
 
     fn members_frame(&self) -> String {
@@ -509,6 +553,15 @@ fn send_to(txs: &[OutTx], text: &str) {
     }
 }
 
+/// Whether a joiner waits for the host's admit: a guest (not the creator,
+/// not a resume-token returnee) into a non-empty approval party.
+fn needs_approval(room: &Room, create: &str, has_tomb: bool) -> bool {
+    create == "0"
+        && !has_tomb
+        && !room.members.is_empty()
+        && room.party.get("approval").and_then(Value::as_bool).unwrap_or(false)
+}
+
 /// Whether a host/mod may mute or kick `target`: never the host, and a Mod
 /// leaves the host's other appointees (Queen/DJ/Mod) to the host.
 fn can_moderate(room: &Room, by_mod: bool, target: &str) -> bool {
@@ -526,6 +579,9 @@ fn host_change_frames(room: &mut Room) -> Vec<String> {
     if stripped {
         frames.push(json!({ "t": "roles", "roles": Value::Object(room.roles.clone()) }).to_string());
     }
+    if !room.pending.is_empty() {
+        frames.push(room.pending_frame());
+    }
     frames
 }
 
@@ -539,7 +595,18 @@ fn leave(server: &Shared, code: &str, id: &str, intentional: bool) {
     let (others, frames, emptied_at, away_at) = {
         let mut srv = server.lock().unwrap();
         let Some(room) = srv.rooms.get_mut(code) else { return };
-        let Some(pos) = room.members.iter().position(|m| m.id == id) else { return };
+        let Some(pos) = room.members.iter().position(|m| m.id == id) else {
+            // A pending joiner who went away: just tell the room.
+            if let Some(ppos) = room.pending.iter().position(|p| p.id == id) {
+                room.pending.remove(ppos);
+                let frames = vec![room.pending_frame()];
+                let others = room.txs(None);
+                for f in &frames {
+                    send_to(&others, f);
+                }
+            }
+            return;
+        };
         let gone = room.members.remove(pos);
         let role = room.roles.remove(id).and_then(|v| v.as_str().map(String::from));
         let flair = room.flairs.remove(id).and_then(|v| v.as_str().map(String::from));
@@ -772,7 +839,7 @@ async fn on_text(
     };
     let is_mod = my_role.as_deref() == Some("mod");
     let is_dj = my_role.as_deref() == Some("dj");
-    if matches!(t.as_str(), "state" | "tick" | "control" | "end" | "role" | "transfer") && !is_host {
+    if matches!(t.as_str(), "state" | "tick" | "control" | "end" | "role" | "transfer" | "admit" | "slice") && !is_host {
         send_error(sink, "denied", "only the host can do that").await;
         return Flow::Continue;
     }
@@ -780,6 +847,17 @@ async fn on_text(
     if !matches!(t.as_str(), "ping" | "bye") && muted_until > now {
         send_error(sink, "denied", "You're muted").await;
         return Flow::Continue;
+    }
+    // A pending joiner can ping and leave; everything else waits for admit.
+    if t != "bye" {
+        let is_pending = {
+            let srv = server.lock().unwrap();
+            srv.rooms.get(code).is_some_and(|room| room.pending.iter().any(|p| p.id == me))
+        };
+        if is_pending {
+            send_error(sink, "denied", "waiting for the host's approval").await;
+            return Flow::Continue;
+        }
     }
 
     match t.as_str() {
@@ -947,6 +1025,94 @@ async fn on_text(
                 room.txs(None)
             };
             send_to(&txs, &line.to_string());
+        }
+        "admit" => {
+            let Some(target) = m.get("id").and_then(Value::as_str).map(String::from) else {
+                send_error(sink, "bad", "admit needs a member id").await;
+                return Flow::Continue;
+            };
+            let allow = m.get("allow").and_then(Value::as_bool).unwrap_or(true);
+            // (welcome for the admitted member, channels to tell, frames, rejected error target)
+            let outcome: AdmitOutcome = {
+                let mut srv = server.lock().unwrap();
+                let Some(room) = srv.rooms.get_mut(code) else { return Flow::Done };
+                let pos = room.pending.iter().position(|p| p.id == target);
+                match pos {
+                    None => Err("no such pending member"),
+                    Some(pos) => if !allow {
+                    let p = room.pending.remove(pos);
+                    let frames = vec![room.pending_frame()];
+                    Ok((None, room.txs(None), frames, Some(p.tx), String::new()))
+                } else {
+                    let eff_max = room
+                        .party
+                        .get("max_members")
+                        .and_then(Value::as_u64)
+                        .map(|n| (n as usize).min(MAX_MEMBERS))
+                        .unwrap_or(MAX_MEMBERS);
+                    if room.members.len() >= eff_max {
+                        Err("the party is full")
+                    } else {
+                        let p = room.pending.remove(pos);
+                        room.seq += 1;
+                        let was_empty = room.members.is_empty();
+                        let member = Member { id: p.id.clone(), name: p.name.clone(), tx: p.tx.clone(), joined: room.seq, token: p.token.clone(), last_chat: 0 };
+                        if was_empty {
+                            room.host = p.id.clone();
+                            room.host_away_since = None;
+                        }
+                        room.empty_since = None;
+                        room.members.push(member);
+                        room.members.sort_by_key(|x| x.joined);
+                        let welcome = room.welcome_frame(room.members.iter().find(|x| x.id == p.id).unwrap(), now);
+                        let frames = vec![room.members_frame(), room.pending_frame()];
+                        let txs = room.txs(None);
+                        let count = room.members.len();
+                        srv.record("join", code, count, now);
+                        Ok((Some(p.tx), txs, frames, None, welcome))
+                    }
+                    }
+                }
+            };
+            match outcome {
+                Ok((welcome_tx, txs, frames, rejected_tx, welcome)) => {
+                    if let Some(tx) = welcome_tx {
+                        let _ = tx.send(welcome);
+                    }
+                    if let Some(tx) = rejected_tx {
+                        let _ = tx.send(json!({ "t": "error", "code": "rejected", "msg": "The host didn't let you in" }).to_string());
+                    }
+                    for f in &frames {
+                        send_to(&txs, f);
+                    }
+                }
+                Err(msg) => send_error(sink, "bad", msg).await,
+            }
+        }
+        "slice" => {
+            let Some(to) = m.get("to").and_then(Value::as_str).map(String::from) else {
+                send_error(sink, "bad", "slice needs a member id").await;
+                return Flow::Continue;
+            };
+            let Some(off) = m.get("off").and_then(Value::as_u64) else {
+                send_error(sink, "bad", "slice needs an offset").await;
+                return Flow::Continue;
+            };
+            let mut slice = m.get("slice").cloned().unwrap_or(Value::Null);
+            if !clean_slice(&mut slice) {
+                send_error(sink, "bad", "malformed slice").await;
+                return Flow::Continue;
+            }
+            let target_tx = {
+                let srv = server.lock().unwrap();
+                srv.rooms.get(code).and_then(|room| room.members.iter().find(|x| x.id == to)).map(|x| x.tx.clone())
+            };
+            match target_tx {
+                Some(tx) => {
+                    let _ = tx.send(json!({ "t": "slice", "off": off, "slice": slice }).to_string());
+                }
+                None => send_error(sink, "bad", "no such member").await,
+            }
         }
         "transfer" => {
             let Some(target) = m.get("id").and_then(Value::as_str).map(String::from) else {
@@ -1244,7 +1410,7 @@ async fn handle_conn(mut tcp: TcpStream, server: Shared) {
     // and no broadcast can slip between registering and the welcome.
     enum Join {
         Reject { code: &'static str, msg: &'static str, close: u16 },
-        Joined { welcome: String, others: Vec<OutTx>, updates: Vec<String>, me: String, name: String },
+        Joined { welcome: String, others: Vec<OutTx>, updates: Vec<String>, me: String, name: String, pending: bool },
     }
     let now = now_ms();
     let join = {
@@ -1289,6 +1455,16 @@ async fn handle_conn(mut tcp: TcpStream, server: Shared) {
                     srv.rooms.insert(code.clone(), Room::new());
                 }
                 let room = srv.rooms.get_mut(&code).unwrap();
+                if needs_approval(room, &create, has_tomb) {
+                    // Approval party: park the connection as pending until
+                    // the host admits it (the timeout below rejects it).
+                    let me = random_id();
+                    let token = token_id();
+                    room.pending.push(Pending { id: me.clone(), name: name.clone(), tx: out_tx.clone(), token });
+                    let host_txs: Vec<OutTx> = room.members.iter().find(|x| x.id == room.host).map(|x| vec![x.tx.clone()]).unwrap_or_default();
+                    let updates = vec![room.pending_frame()];
+                    Join::Joined { welcome: r#"{"t":"pending_approval"}"#.to_string(), others: host_txs, updates, me, name: name.clone(), pending: true }
+                } else {
                 // A live tombstone means a dropped member coming back: same
                 // id, same join place, role and flair restored.
                 let tomb = resume.as_ref().and_then(|t| room.tombs.remove(t)).filter(|t| t.expires > now);
@@ -1316,15 +1492,7 @@ async fn handle_conn(mut tcp: TcpStream, server: Shared) {
                 let token = token_id();
                 room.members.push(Member { id: me.clone(), name: my_name.clone(), tx: out_tx.clone(), joined: joined_seq, token: token.clone(), last_chat: 0 });
                 room.members.sort_by_key(|m| m.joined);
-                let welcome = json!({
-                    "t": "welcome", "you": me, "host": room.host, "control": room.control,
-                    "queue": !room.no_queue, "members": room.member_list(),
-                    "roles": Value::Object(room.roles.clone()), "flairs": Value::Object(room.flairs.clone()),
-                    "party": room.party, "presence": Value::Object(room.presence.clone()), "pinned": room.pinned,
-                    "epoch": room.epoch, "host_away": room.host_away_since.is_some(), "resume": token,
-                    "chat": room.chat, "state": room.state, "tick": room.tick, "now": now,
-                })
-                .to_string();
+                let welcome = room.welcome_frame(room.members.iter().find(|x| x.id == me).unwrap(), now);
                 let mut updates = vec![room.members_frame()];
                 if restored {
                     updates.push(json!({ "t": "roles", "roles": Value::Object(room.roles.clone()) }).to_string());
@@ -1336,10 +1504,12 @@ async fn handle_conn(mut tcp: TcpStream, server: Shared) {
                     welcome,
                     me,
                     name: my_name,
+                    pending: false,
                 };
                 let count = room.members.len();
                 srv.record(if create == "1" { "create" } else { "join" }, &code, count, now);
                 joined
+                }
             }
         }
     };
@@ -1349,7 +1519,7 @@ async fn handle_conn(mut tcp: TcpStream, server: Shared) {
             send_error(&mut sink, reject_code, msg).await;
             let _ = sink.send(close_frame(close, reject_code)).await;
         }
-        Join::Joined { welcome, others, updates, me, name } => {
+        Join::Joined { welcome, others, updates, me, name, pending } => {
             let _ = out_tx.send(welcome);
             // The room holds this member's other clone now. Dropping ours is
             // what lets the channel close (after a queued `ended`) when the
@@ -1361,6 +1531,25 @@ async fn handle_conn(mut tcp: TcpStream, server: Shared) {
             // Ours is the last use of these clones: holding them open for
             // the whole session would keep kicked members' channels alive.
             drop(others);
+            if pending {
+                // Unanswered join requests expire: tell the waiter, drop
+                // the pending slot, and refresh the host's list.
+                let server = server.clone();
+                let code = code.clone();
+                let me = me.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_secs(60)).await;
+                    let (tx, others, frame) = {
+                        let mut srv = server.lock().unwrap();
+                        let Some(room) = srv.rooms.get_mut(&code) else { return };
+                        let Some(pos) = room.pending.iter().position(|p| p.id == me) else { return };
+                        let p = room.pending.remove(pos);
+                        (p.tx, room.txs(None), room.pending_frame())
+                    };
+                    let _ = tx.send(json!({ "t": "error", "code": "rejected", "msg": "The host didn't let you in" }).to_string());
+                    send_to(&others, &frame);
+                });
+            }
             println!("[jam] {me} ({name}) joined room {code}");
             let mut tokens = BURST;
             let mut last = Instant::now();
@@ -1503,6 +1692,20 @@ mod tests {
         assert!(youtube_image("https://i.ytimg.com/vi/x/hqdefault.jpg"));
         assert!(!youtube_image("http://i.ytimg.com/x.jpg"));
         assert!(!youtube_image("https://ytimg.com.evil.example/x.jpg"));
+    }
+
+    #[test]
+    fn approval_waits_only_for_new_guests_in_approval_parties() {
+        let mut room = Room::new();
+        // Empty party: the first joiner hosts, nobody waits.
+        room.party = json!({ "approval": true });
+        assert!(!needs_approval(&room, "0", false));
+        room.members.push(Member { id: "h".into(), name: "H".into(), tx: mpsc::unbounded_channel().0, joined: 1, token: String::new(), last_chat: 0 });
+        assert!(needs_approval(&room, "0", false));
+        assert!(!needs_approval(&room, "1", false));
+        assert!(!needs_approval(&room, "0", true));
+        room.party = json!({ "approval": false });
+        assert!(!needs_approval(&room, "0", false));
     }
 
     #[test]

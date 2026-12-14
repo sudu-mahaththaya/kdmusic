@@ -13,7 +13,7 @@ use super::queue::{Entry, Repeat};
 use super::widgets::{icon_at, pill};
 use super::{Action, App, Page};
 use crate::audio::AudioCmd;
-use crate::jam::{CHAT_KEPT, ChatMessage, Cmd, Event, GuestCap, Jam, Member, PartyMeta, QueueEntry, RoomState, Tick, WelcomeData, ROLE_DJ, ROLE_MOD, ROLE_QUEEN, ROLE_VIP, clean_party};
+use crate::jam::{CHAT_KEPT, ChatMessage, Cmd, Event, GuestCap, Jam, Member, PartyMeta, PendingMember, QueueEntry, QueueSlice, RoomState, Tick, WelcomeData, ROLE_DJ, ROLE_MOD, ROLE_QUEEN, ROLE_VIP, clean_party};
 use crate::model::{Target, Track};
 use crate::theme::{self, icon};
 
@@ -24,6 +24,8 @@ const TICK_EVERY: Duration = Duration::from_secs(15);
 /// Songs before / after the current one sent to guests (liked-songs queues are huge).
 const BEFORE: usize = 20;
 const AFTER: usize = 100;
+/// Songs per queue slice a guest fetches beyond the shared window.
+const SLICE: usize = 100;
 
 /// How the host keeps the jam's queue in order (#510).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -153,6 +155,20 @@ pub struct Session {
     confirm_kick: Option<String>,
     /// The last thing that changed in the party, in plain words, and when.
     activity: Option<(String, Instant)>,
+    /// Join requests waiting for my admit (host only).
+    pending_joins: Vec<PendingMember>,
+    /// We're waiting for the host to admit us.
+    awaiting_approval: bool,
+    /// Host-migration cache: slices of the host's full queue by absolute
+    /// index, so this guest can host the whole queue if promoted.
+    window_from: usize,
+    slices: HashMap<usize, Track>,
+    slice_entries: HashMap<usize, Option<QueueEntry>>,
+    slice_next: usize,
+    slice_outstanding: Option<(usize, Instant)>,
+    slice_complete: bool,
+    last_window: Vec<String>,
+    last_window_from: usize,
     /// Host: how the queue is kept in order.
     pub order: Order,
     /// Host: the latest Play next, which By listener leaves next.
@@ -374,6 +390,7 @@ fn become_host(app: &mut App) {
     app.jam.order = app.jam.snap_order;
     app.jam.next = app.jam.snap_next.clone();
     app.queue.repeat = app.jam.snap_repeat;
+    assemble_slices(app);
     app.jam.sent_sig = 0;
     // Join the song where the old host had reached, then the state we send
     // is from our own player, so everyone lands here.
@@ -486,6 +503,21 @@ pub fn dev_script(app: &mut App, ctx: &egui::Context, now: f64) {
                     app.jam.set_role(&id, (role != "none").then_some(role));
                 }
             }
+            "admit" => {
+                if let Some(p) = app.jam.pending_joins.first().map(|p| p.id.clone())
+                    && let Some(conn) = &app.jam.conn
+                {
+                    conn.admit(&p, true);
+                }
+            }
+            "approval=on" => {
+                app.jam.party.approval = true;
+                app.jam.send_party();
+            }
+            "approval=off" => {
+                app.jam.party.approval = false;
+                app.jam.send_party();
+            }
             "partner=on" => app.jam.set_partner(true),
             "partner=off" => app.jam.set_partner(false),
             "transfer" => {
@@ -557,6 +589,9 @@ pub fn tick(app: &mut App) {
     } else if !app.jam.detached {
         guest_follow(app);
     }
+    if app.jam.guest() {
+        maybe_fetch_slice(app);
+    }
 }
 
 fn on_event(app: &mut App, e: Event) {
@@ -583,6 +618,7 @@ fn on_event(app: &mut App, e: Event) {
             s.epoch = epoch;
             s.host_away = host_away;
             s.detached = false;
+            s.awaiting_approval = false;
             // The relay's history: what we already have (on a rejoin) is skipped.
             for m in chat {
                 s.push_chat(m);
@@ -659,6 +695,31 @@ fn on_event(app: &mut App, e: Event) {
         Event::Pin(msg) => {
             s.pinned = msg;
         }
+        Event::PendingApproval => {
+            s.awaiting_approval = true;
+        }
+        Event::Pending(pending) => {
+            s.pending_joins = pending;
+        }
+        Event::Slice { off, slice } => {
+            {
+                let s = &mut app.jam;
+                if s.slice_outstanding.map(|(o, _)| o) == Some(off) {
+                    s.slice_outstanding = None;
+                }
+                let count = slice.queue.len();
+                for (i, track) in slice.queue.into_iter().enumerate() {
+                    let entry = slice.entries.get(i).cloned().flatten();
+                    s.slices.insert(off + i, track);
+                    s.slice_entries.insert(off + i, entry);
+                }
+                s.slice_next = s.slice_next.max(off + count);
+                if count == 0 {
+                    s.slice_complete = true;
+                }
+            }
+            maybe_fetch_slice(app);
+        }
         Event::Control { on, queue } => {
             s.control = on;
             s.queue = queue;
@@ -677,7 +738,29 @@ fn on_event(app: &mut App, e: Event) {
             s.snap_next = state.next_entry.clone();
             s.snap_repeat = repeat_parse(&state.repeat_mode);
             s.loves = state.loves.clone();
+            // Slice cache invalidation: if this window disagrees with the
+            // last one where they overlap, the host's queue was edited
+            // under the cached slices.
+            {
+                let ids: Vec<String> = state.queue.iter().map(|t| t.id.clone()).collect();
+                let from = state.window_from;
+                let consistent = s.last_window.iter().enumerate().all(|(i, id)| {
+                    let abs = s.last_window_from + i;
+                    abs < from || state.queue.get(abs - from).is_none_or(|t| &t.id == id)
+                });
+                if !consistent {
+                    s.slices.clear();
+                    s.slice_entries.clear();
+                    s.slice_next = 0;
+                    s.slice_complete = false;
+                    s.slice_outstanding = None;
+                }
+                s.last_window_from = from;
+                s.last_window = ids;
+                s.window_from = from;
+            }
             apply_state(app, state, at);
+            maybe_fetch_slice(app);
         }
         Event::Tick(t, at, epoch) => {
             if epoch > 0 && epoch < s.epoch {
@@ -766,7 +849,7 @@ fn host_state(rows: &[Entry], index: usize, tick: &Tick, guest_waiting: GuestCap
         Vec::new()
     };
     // The migration/love fields are filled by `host_send`, which owns the session.
-    RoomState { queue, index, by, owner, entries, vid: tick.vid.clone(), pos: tick.pos, playing: tick.playing, guest_waiting, order: String::new(), next_entry: None, repeat_mode: String::new(), loves: HashMap::new() }
+    RoomState { queue, index, by, owner, entries, vid: tick.vid.clone(), pos: tick.pos, playing: tick.playing, guest_waiting, order: String::new(), next_entry: None, repeat_mode: String::new(), loves: HashMap::new(), window_from: 0 }
 }
 
 fn host_send(app: &mut App) {
@@ -776,8 +859,10 @@ fn host_send(app: &mut App) {
         return;
     }
     let state = (sig != app.jam.sent_sig).then(|| {
-        let index = app.queue.index.unwrap_or(0) - range.start;
+        let from = range.start;
+        let index = app.queue.index.unwrap_or(0) - from;
         let mut state = host_state(app.queue.entries.get(range).unwrap_or_default(), index, &tick, app.jam.guest_waiting);
+        state.window_from = from;
         state.order = order_str(app.jam.order).to_owned();
         state.next_entry = app.jam.next.clone();
         state.repeat_mode = repeat_str(app.queue.repeat).to_owned();
@@ -920,6 +1005,15 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
                 app.queue.index = Some(i);
                 app.queue.drop_explicit();
                 app.play_current();
+            }
+        }
+        Cmd::Window { from: off } => {
+            let to = app.queue.entries.len().min(off + SLICE);
+            let rows = app.queue.entries.get(off..to).unwrap_or(&[]);
+            let st = host_state(rows, 0, &Tick { vid: String::new(), pos: 0, playing: false }, GuestCap::default());
+            let slice = QueueSlice { queue: st.queue, entries: st.entries, by: st.by, owner: st.owner };
+            if let Some(conn) = &app.jam.conn {
+                conn.send_slice(&from, off, &slice);
             }
         }
         Cmd::Remove { entry } => {
@@ -1285,6 +1379,86 @@ fn sync(app: &mut App) {
     }
 }
 
+/// Fetch the next slice of the host's full queue, if the shared window is
+/// truncated, so a promoted guest can host the whole queue. One request
+/// in flight; each reply chains the next.
+fn maybe_fetch_slice(app: &mut App) {
+    if !app.jam.active() || app.jam.is_host() || !app.jam.welcomed || app.jam.reconnecting {
+        return;
+    }
+    if let Some((_, at)) = app.jam.slice_outstanding {
+        if at.elapsed() < Duration::from_secs(10) {
+            return;
+        }
+        app.jam.slice_outstanding = None;
+    }
+    if app.jam.slice_complete {
+        let end = app.jam.window_from + app.jam.last_window.len();
+        if app.jam.slice_next >= end {
+            return;
+        }
+        app.jam.slice_complete = false;
+    }
+    let truncated = app.jam.window_from > 0 || app.jam.last_window.len() >= 100;
+    if !truncated || app.jam.slice_next > 10_000 {
+        return;
+    }
+    let from = app.jam.slice_next;
+    app.jam.slice_outstanding = Some((from, Instant::now()));
+    if let Some(conn) = &app.jam.conn {
+        conn.request(Cmd::Window { from });
+    }
+}
+
+/// The host's full queue as far as the slices reach contiguously from 0,
+/// preferring the live window where they overlap. `None` when the slices
+/// disagree with the window (stale) or extend nothing.
+fn assemble_entries(
+    window: &[Entry],
+    window_from: usize,
+    slices: &HashMap<usize, Track>,
+    slice_entries: &HashMap<usize, Option<QueueEntry>>,
+) -> Option<Vec<Entry>> {
+    for (i, e) in window.iter().enumerate() {
+        if let Some(t) = slices.get(&(window_from + i))
+            && t.id != e.track.id
+        {
+            return None;
+        }
+    }
+    let mut out: Vec<Entry> = Vec::new();
+    let mut abs = 0usize;
+    loop {
+        if abs >= window_from && abs < window_from + window.len() {
+            out.push(window[abs - window_from].clone());
+        } else if let Some(t) = slices.get(&abs) {
+            out.push(Entry::new(t.clone(), slice_entries.get(&abs).cloned().flatten()));
+        } else {
+            break;
+        }
+        abs += 1;
+        if abs > 100_000 {
+            break;
+        }
+    }
+    (out.len() > window.len()).then_some(out)
+}
+
+/// Promoted host: extend the shared window with the fetched slices.
+fn assemble_slices(app: &mut App) {
+    if app.jam.slices.is_empty() {
+        return;
+    }
+    let wf = app.jam.window_from;
+    let cur = app.queue.index.unwrap_or(0);
+    if let Some(entries) = assemble_entries(&app.queue.entries, wf, &app.jam.slices, &app.jam.slice_entries)
+        && wf + cur < entries.len()
+    {
+        app.queue.entries = entries;
+        app.queue.index = Some(wf + cur);
+    }
+}
+
 fn guest_follow(app: &mut App) {
     // A song we started for the room just began: learn how long that took, and
     // line up with the host.
@@ -1506,7 +1680,9 @@ fn lobby(app: &mut App, ui: &mut Ui) {
 fn room(app: &mut App, ui: &mut Ui) {
     let code = app.jam.conn.as_ref().map(|c| c.code.clone()).unwrap_or_default();
     let host = app.jam.is_host();
-    let status = if !app.jam.welcomed {
+    let status = if !app.jam.welcomed && app.jam.awaiting_approval {
+        Some(crate::tr!("jam-waiting-approval"))
+    } else if !app.jam.welcomed {
         Some(crate::tr!("jam-connecting"))
     } else if app.jam.reconnecting {
         Some(crate::tr!("jam-reconnecting"))
@@ -1808,6 +1984,40 @@ fn room(app: &mut App, ui: &mut Ui) {
                         ui.add_space(8.0);
                         if pill(ui, crate::tr!("jam-request-approve"), None, true).clicked() {
                             approve_pending(app, idx);
+                            acted = true;
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+            }
+            ui.add_space(4.0);
+        });
+    }
+
+    if app.jam.is_host() && !app.jam.pending_joins.is_empty() {
+        section_label(ui, crate::tr!("jam-join-requests"), Some(&crate::tr!("jam-join-requests-count", count = app.jam.pending_joins.len())));
+        settings_card(ui, |ui| {
+            ui.add_space(6.0);
+            let snapshot: Vec<(String, String)> = app.jam.pending_joins.iter().map(|p| (p.id.clone(), p.name.clone())).collect();
+            let mut acted = false;
+            for (id, name) in &snapshot {
+                if acted {
+                    break;
+                }
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(name).font(theme::semibold(13.5)).color(theme::text()));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if pill(ui, crate::tr!("jam-request-deny"), None, false).clicked()
+                            && let Some(conn) = &app.jam.conn
+                        {
+                            conn.admit(id, false);
+                            acted = true;
+                        }
+                        ui.add_space(8.0);
+                        if pill(ui, crate::tr!("jam-request-approve"), None, true).clicked()
+                            && let Some(conn) = &app.jam.conn
+                        {
+                            conn.admit(id, true);
                             acted = true;
                         }
                     });
@@ -2484,6 +2694,31 @@ mod responsive_tests {
         assert!(ellipsize("AlexandriaLongname", 100.0, &measure).ends_with('\u{2026}'));
         // Even a sliver of room leaves a stub, never a panic.
         assert_eq!(ellipsize("Sam", 5.0, &measure), "S\u{2026}");
+    }
+
+    #[test]
+    fn slices_extend_the_window_only_when_they_agree() {
+        use super::{Entry, QueueEntry, Track, assemble_entries};
+        use std::collections::HashMap;
+        let song = |id: &str| Track { id: id.into(), ..Default::default() };
+        let window: Vec<Entry> = ["b", "c"].iter().map(|id| Entry::from(song(id))).collect();
+        let slices: HashMap<usize, Track> = [(0, song("a")), (1, song("b")), (2, song("c")), (3, song("d"))].into_iter().collect();
+        let slice_entries: HashMap<usize, Option<QueueEntry>> = slices
+            .keys()
+            .map(|&i| (i, Some(QueueEntry::new("owner".into(), Some("Sam".into())))))
+            .collect();
+        let out = assemble_entries(&window, 1, &slices, &slice_entries).expect("slices extend");
+        assert_eq!(out.iter().map(|e| e.track.id.as_str()).collect::<Vec<_>>(), ["a", "b", "c", "d"]);
+        // Window entries win where they overlap (their jam metadata is live).
+        assert!(out[1].jam.is_none());
+        assert!(out[0].jam.is_some() && out[3].jam.is_some());
+        // A disagreeing slice is stale: no assembly.
+        let mut stale = slices.clone();
+        stale.insert(1, song("x"));
+        assert!(assemble_entries(&window, 1, &stale, &slice_entries).is_none());
+        // No extension past the window: nothing to gain.
+        let within: HashMap<usize, Track> = [(1, song("b")), (2, song("c"))].into_iter().collect();
+        assert!(assemble_entries(&window, 1, &within, &slice_entries).is_none());
     }
 
     #[test]
