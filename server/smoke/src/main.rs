@@ -457,6 +457,49 @@ async fn main() -> R {
         Ok::<_, Box<dyn std::error::Error>>(())
     }.await);
 
+    step!("party: join approval admit and deny, queue slices", async {
+        let code3 = new_code();
+        let mut h = connect(&code3, true, "Host").await?;
+        expect(&mut h, "welcome").await?;
+        send(&mut h, json!({ "t": "party", "party": { "name": "", "topic": "", "vibe": "", "locked": false, "max_members": 16, "slowmode": 0, "approval": true } })).await?;
+        expect(&mut h, "party").await?;
+        // A guest waits at the door and can do nothing but ping/bye.
+        let mut g = connect(&code3, false, "Late").await?;
+        expect(&mut g, "pending_approval").await?;
+        let pend = expect(&mut h, "pending").await?;
+        check(pend["pending"][0]["name"] == "Late", &pend.to_string())?;
+        let late_id = pend["pending"][0]["id"].clone();
+        send(&mut g, json!({ "t": "chat", "id": "p1", "text": "let me in" })).await?;
+        expect_error(&mut g, "denied").await?;
+        // Turned away at the door.
+        send(&mut h, json!({ "t": "admit", "id": late_id, "allow": false })).await?;
+        expect_error(&mut g, "rejected").await?;
+        expect_close(&mut g, 1000).await?;
+        expect(&mut h, "pending").await?;
+        // Admitted properly this time.
+        let mut g2 = connect(&code3, false, "In").await?;
+        expect(&mut g2, "pending_approval").await?;
+        let pend = expect(&mut h, "pending").await?;
+        let in_id = pend["pending"][0]["id"].clone();
+        send(&mut h, json!({ "t": "admit", "id": in_id, "allow": true })).await?;
+        let w = expect(&mut g2, "welcome").await?;
+        check(w["you"] == in_id, &w.to_string())?;
+        expect(&mut h, "members").await?;
+        // Queue slices: the guest asks, the host sends one slice back.
+        send(&mut g2, json!({ "t": "req", "cmd": { "k": "window", "from": 0 } })).await?;
+        let r = expect(&mut h, "req").await?;
+        check(r["cmd"]["k"] == "window" && r["cmd"]["from"] == 0, &r.to_string())?;
+        send(&mut h, json!({ "t": "slice", "to": in_id, "off": 0, "slice": { "queue": [{ "id": "aaaaaaaaaaa" }], "entries": [], "by": {}, "owner": {} } })).await?;
+        let sl = expect(&mut g2, "slice").await?;
+        check(sl["off"] == 0 && sl["slice"]["queue"][0]["id"] == "aaaaaaaaaaa", &sl.to_string())?;
+        // A guest cannot send slices.
+        send(&mut g2, json!({ "t": "slice", "to": in_id, "off": 0, "slice": { "queue": [], "entries": [], "by": {}, "owner": {} } })).await?;
+        expect_error(&mut g2, "denied").await?;
+        send(&mut h, json!({ "t": "end" })).await?;
+        expect(&mut g2, "ended").await?;
+        Ok::<_, Box<dyn std::error::Error>>(())
+    }.await);
+
     step!("rate limit", async {
         let mut ws = connect(&new_code(), true, "Spammer").await?;
         expect(&mut ws, "welcome").await?;

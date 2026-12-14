@@ -162,3 +162,7 @@ jam-kick-for = Kick { $name } from the party
 jam-kick-cancel-for = Don't kick { $name }
 jam-mute-for = Mute { $name } for a minute
 jam-make-host-for = Make { $name } the host
+jam-waiting-approval = Waiting for the host to let you in…
+jam-join-denied = The host didn't let you in
+jam-join-requests = Join requests
+jam-join-requests-count = { $count } waiting
