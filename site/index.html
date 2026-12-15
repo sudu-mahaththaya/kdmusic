@@ -32,6 +32,7 @@
 <link rel="manifest" href="site.webmanifest">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://api.github.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@700;800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500&family=Noto+Sans+JP:wght@700&display=swap">
 <link rel="stylesheet" href="styles.css?v=0.4.8">
 <script type="application/ld+json">
@@ -88,7 +89,7 @@
       </h1>
       <p class="hero__sub">A fast, native YouTube Music desktop app in Rust — no browser, no Electron. Host a Listen Together party, hand out the roles from King and Queen to DJ, Mod and VIP, and hear the same song at the same moment, up to 16 people.</p>
       <div class="hero__cta">
-        <a class="btn btn--primary btn--lg" href="#install"><span data-os-label>Download KD Music</span></a>
+        <a class="btn btn--primary btn--lg" href="#install" data-os-cta><span data-os-label>Download KD Music</span></a>
         <a class="btn btn--ghost btn--lg" href="#party">Meet the party</a>
       </div>
       <p class="hero__meta">Free &amp; open source (GPL-3.0) · Windows · Linux · macOS · No account needed for rooms</p>
@@ -98,7 +99,7 @@
       <div class="scrollframe__stage">
         <div class="device" data-device>
           <div class="device__bar" aria-hidden="true"><i></i><i></i><i></i><span>KD Music — now playing</span></div>
-          <img src="img/app/now-playing-1600.webp" alt="KD Music playing a song full screen, with synced lyrics over the artwork" fetchpriority="high">
+          <img src="img/app/now-playing-1600.webp" alt="KD Music playing a song full screen, with synced lyrics over the artwork" width="1600" height="900" fetchpriority="high">
         </div>
       </div>
     </div>
@@ -141,7 +142,7 @@
         </ul>
       </div>
       <figure class="row__shot">
-        <img src="img/app/jam-party.png" alt="A Listen Together party in KD Music: synced playback, the shared queue and room chat" loading="lazy">
+        <img src="img/app/jam-party.png" alt="A Listen Together party in KD Music: synced playback, the shared queue and room chat" width="900" height="585" loading="lazy">
       </figure>
     </section>
 
@@ -157,7 +158,7 @@
         </ul>
       </div>
       <figure class="row__shot">
-        <img src="img/app/colorful-vocals-1600.webp" alt="The Colorful Vocals theme with big word-by-word lyrics in KD Music" loading="lazy">
+        <img src="img/app/colorful-vocals-1600.webp" alt="The Colorful Vocals theme with big word-by-word lyrics in KD Music" width="1600" height="900" loading="lazy">
       </figure>
     </section>
   </div>
@@ -203,6 +204,7 @@
       </div>
     </div>
 
+    <noscript><p class="lede">Enable JavaScript to try the live lyrics demo here — or just install KD Music and hear it for real.</p></noscript>
     <div class="themepick" role="radiogroup" aria-label="Lyric style">
       <button type="button" role="radio" aria-checked="true" data-style="classic"><b>Classic</b><span>Soft fade</span></button>
       <button type="button" role="radio" aria-checked="false" data-style="apple"><b>Apple Music</b><span>Upcoming blur</span></button>
@@ -228,10 +230,10 @@
         <button type="button" role="tab" data-shot="themes" aria-selected="false">Themes</button>
       </div>
       <div class="showcase__frame">
-        <img class="is-on" data-shot-img="now" src="img/app/now-playing-1600.webp" alt="KD Music now playing view with synced lyrics" loading="lazy">
-        <img data-shot-img="home" src="img/app/home-tall-1440.webp" alt="KD Music home screen with playlists and mixes" loading="lazy">
-        <img data-shot-img="jam" src="img/app/jam-party.png" alt="A Listen Together party in KD Music, with chat and the shared queue" loading="lazy">
-        <img data-shot-img="themes" src="img/app/expressive-1600.webp" alt="An expressive theme in KD Music" loading="lazy">
+        <img class="is-on" data-shot-img="now" src="img/app/now-playing-1600.webp" alt="KD Music now playing view with synced lyrics" width="1600" height="900" loading="lazy">
+        <img data-shot-img="home" src="img/app/home-tall-1440.webp" alt="KD Music home screen with playlists and mixes" width="1440" height="960" loading="lazy">
+        <img data-shot-img="jam" src="img/app/jam-party.png" alt="A Listen Together party in KD Music, with chat and the shared queue" width="900" height="585" loading="lazy">
+        <img data-shot-img="themes" src="img/app/expressive-1600.webp" alt="An expressive theme in KD Music" width="1600" height="900" loading="lazy">
       </div>
     </div>
   </section>
