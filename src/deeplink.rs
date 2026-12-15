@@ -1,4 +1,5 @@
-//! Links the app is launched with: jam links (`ytm-rs://jam/CODE`,
+//! Links the app is launched with: jam links (`kdmusic://jam/CODE` (and
+//! `ytm-rs://jam/CODE` from older copies),
 //! `https://sudu-mahaththaya.github.io/kdmusic/site/jam/?c=CODE`, and the
 //! upstream `https://grapedjuice.github.io/ytm-rs/jam/?c=CODE`) and YouTube Music or YouTube
 //! links (`link::parse`).
@@ -31,12 +32,13 @@ const HERE_MSG: &str = "here";
 const RELAUNCH_FLAG: &str = "--relaunch";
 
 /// The room code in a launch argument, if it is a jam link:
-/// `ytm-rs://jam/CODE[/]` (any case) or the https share link with `?c=CODE`.
+/// `kdmusic://jam/CODE[/]` (any case; the old `ytm-rs://` scheme still
+/// works) or the https share link with `?c=CODE`.
 pub fn parse(arg: &str) -> Option<String> {
     let arg = arg.trim().trim_matches('"');
     let (scheme, rest) = arg.split_once("://")?;
     let rest = rest.split('#').next().unwrap_or("");
-    if scheme.eq_ignore_ascii_case("ytm-rs") {
+    if scheme.eq_ignore_ascii_case("kdmusic") || scheme.eq_ignore_ascii_case("ytm-rs") {
         // `jam/CODE`, `jam/CODE/`, or `jam/?c=CODE`.
         let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
         let path = path.trim_end_matches('/');
@@ -479,6 +481,8 @@ mod tests {
     #[test]
     fn app_protocol() {
         assert_eq!(parse("ytm-rs://jam/ABC234").as_deref(), Some("ABC234"));
+        assert_eq!(parse("kdmusic://jam/ABC234").as_deref(), Some("ABC234"));
+        assert_eq!(parse("KDMUSIC://JAM/abc234/").as_deref(), Some("ABC234"));
         assert_eq!(parse("ytm-rs://jam/JMAB-C234").as_deref(), Some("ABC234"));
         assert_eq!(parse("ytm-rs://jam/abc234/").as_deref(), Some("ABC234"));
         assert_eq!(parse("YTM-RS://JAM/aBc234").as_deref(), Some("ABC234"));

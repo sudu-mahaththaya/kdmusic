@@ -28,6 +28,20 @@
 	<string>11.0</string>
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>Recognize song listens to what your Mac plays to find out which song it is.</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLName</key>
+			<string>KD Music</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>kdmusic</string>
+				<string>ytm-rs</string>
+			</array>
+		</dict>
+	</array>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSSupportsAutomaticGraphicsSwitching</key>
