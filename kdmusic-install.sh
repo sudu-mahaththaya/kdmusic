@@ -72,7 +72,7 @@ Terminal=false
 Categories=AudioVideo;Audio;Player;
 Keywords=youtube;music;player;kd music;
 StartupWMClass=kdmusic
-MimeType=x-scheme-handler/ytm-rs;
+MimeType=x-scheme-handler/ytm-rs;x-scheme-handler/kdmusic;
 EOF
 refresh
 

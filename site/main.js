@@ -1,4 +1,4 @@
-/* ytm-rs site. No framework, no build step. */
+/* KD Music site. No framework, no build step. */
 (() => {
   "use strict";
 
@@ -499,14 +499,14 @@ void main(){
       .then((data) => { try { sessionStorage.setItem(key, JSON.stringify({ at: Date.now(), data })); } catch {} return data; });
   };
   // stars are fetched fresh (GitHub caches 60 s) and again when you come back to the tab, e.g. after starring
-  try { sessionStorage.removeItem("ytmrs-repo"); } catch {} // stale count saved by an older version of this script
+  try { sessionStorage.removeItem("kdmusic-repo"); } catch {} // stale count saved by an older version of this script
   // The last count we saw is shown at once; with nothing saved the count stays hidden until the fetch lands.
   const showStars = (n) => $$("[data-stars]").forEach((el) => (el.textContent = n.toLocaleString()));
   // Saved values older than a week are ignored, so a stale count or release never lingers.
   const SAVED_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
   const fresh = (savedAt) => typeof savedAt === "number" && savedAt <= Date.now() + 60000 && Date.now() - savedAt < SAVED_MAX_AGE;
   try {
-    const saved = JSON.parse(localStorage.getItem("ytmrs-stars") || "null"); // older versions saved a bare number: no date, so it counts as expired
+    const saved = JSON.parse(localStorage.getItem("kdmusic-stars") || "null"); // older versions saved a bare number: no date, so it counts as expired
     if (saved && typeof saved === "object" && typeof saved.n === "number" && saved.n >= 0 && fresh(saved.savedAt)) showStars(saved.n);
   } catch {}
   let starsAt = 0;
@@ -518,7 +518,7 @@ void main(){
       .then((r) => {
         if (typeof r.stargazers_count !== "number") return;
         showStars(r.stargazers_count);
-        try { localStorage.setItem("ytmrs-stars", JSON.stringify({ n: r.stargazers_count, savedAt: Date.now() })); } catch {}
+        try { localStorage.setItem("kdmusic-stars", JSON.stringify({ n: r.stargazers_count, savedAt: Date.now() })); } catch {}
       })
       .catch(() => {});
   };
@@ -545,13 +545,13 @@ void main(){
     $$("[data-rel]").forEach((el) => (el.hidden = false));
   };
   try {
-    const saved = JSON.parse(localStorage.getItem("ytmrs-release-seen") || "null");
+    const saved = JSON.parse(localStorage.getItem("kdmusic-release-seen") || "null");
     if (saved && typeof saved.tag === "string" && fresh(saved.savedAt)) showRelease(saved.tag, saved.at);
   } catch {}
-  cached("ytmrs-release", `https://api.github.com/repos/${REPO}/releases/latest`).then((rel) => {
+  cached("kdmusic-release", `https://api.github.com/repos/${REPO}/releases/latest`).then((rel) => {
     if (!rel || !rel.tag_name) return;
     showRelease(rel.tag_name, rel.published_at);
-    try { localStorage.setItem("ytmrs-release-seen", JSON.stringify({ tag: rel.tag_name, at: rel.published_at || null, savedAt: Date.now() })); } catch {}
+    try { localStorage.setItem("kdmusic-release-seen", JSON.stringify({ tag: rel.tag_name, at: rel.published_at || null, savedAt: Date.now() })); } catch {}
     const assets = rel.assets || [];
     const find = (re) => assets.find((a) => re.test(a.name));
     const builds = {
