@@ -566,10 +566,17 @@ void main(){
     // Macs default to Apple silicon, everything else to x64; Chromium reports the CPU and corrects it.
     show("windows", builds.windows.x86);
     show("macos", builds.macos.arm);
+    // The hero button becomes the direct download for this visitor's OS
+    // (Linux keeps pointing at the install section: many formats, no single file).
+    const cta = document.querySelector("[data-os-cta]");
+    if (cta && os === "windows" && builds.windows.x86) cta.href = builds.windows.x86.browser_download_url;
+    if (cta && os === "macos" && builds.macos.arm) cta.href = builds.macos.arm.browser_download_url;
     // Linux keeps the releases page: its card names formats (.deb, .rpm, Arch, AppImage) that no single file matches.
     navigator.userAgentData?.getHighEntropyValues?.(["architecture"]).then((h) => {
       if (os === "windows" && h.architecture === "arm") show("windows", builds.windows.arm);
       if (os === "macos" && h.architecture === "x86") show("macos", builds.macos.x86);
+      if (cta && os === "windows" && h.architecture === "arm" && builds.windows.arm) cta.href = builds.windows.arm.browser_download_url;
+      if (cta && os === "macos" && h.architecture === "x86" && builds.macos.x86) cta.href = builds.macos.x86.browser_download_url;
     }).catch(() => {});
   }).catch(() => {});
 })();
