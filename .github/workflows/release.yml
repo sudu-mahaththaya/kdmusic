@@ -2,7 +2,7 @@ name: Release
 
 # Builds an installer and a portable download for every platform from the tagged source:
 # Windows (setup exe and portable zip, x64 and ARM64), Linux (install.sh tarball, .deb, .rpm, AppImage,
-# portable tarball, and an Arch .pkg.tar.zst when it builds) and macOS (disk image and portable zip, Apple silicon and Intel), then attaches them all to the GitHub release for that tag.
+# portable tarball, all-in-one pack, and an Arch .pkg.tar.zst when it builds) and macOS (disk image and portable zip, Apple silicon and Intel), then attaches them all to the GitHub release for that tag.
 # Releases are written as drafts (with notes) and published here only once every
 # file is attached, so the app's updater, which reads the published releases, never
 # sees one without them. If no release exists yet, one is created as a draft to be
@@ -38,7 +38,7 @@ env:
   # What goes into the downloads: the code, assets, build and packaging. Only changes
   # here make a nightly, or appear in its notes; the site, docs, Markdown, the worker in
   # server/, .github and the like don't change the app.
-  APP_PATHS: "src assets build.rs Cargo.toml Cargo.lock vendor installer linux macos :(exclude)*.md"
+  APP_PATHS: "src assets build.rs Cargo.toml Cargo.lock vendor installer linux macos jam-server build-all.sh kdmusic-install.sh kdmusic-start.sh :(exclude)*.md"
 
 jobs:
   # The version to build, and for a nightly its build number, or whether there's
@@ -279,6 +279,15 @@ jobs:
           chmod 755 "out/$dir/ytm-rs"
           tar -czf "out/$dir.tar.gz" -C out "$dir"
 
+      # The all-in-one pack (app + Jam relay, kdmusic-<version>-all-linux-x86_64.tar.gz):
+      # what the one-command installer (linux/install.sh) downloads and what the
+      # app's updater looks for on Linux. build-all.sh rebuilds from the cache;
+      # YTM_VERSION (set above) names a nightly's pack after its build number.
+      - name: Build the all-in-one pack
+        run: |
+          sh ./build-all.sh
+          cp "target/kdmusic-$VERSION-all-linux-x86_64.tar.gz" out/
+
       # The .deb (ytm-rs_<version>_amd64.deb, a nightly's as <version>+nightly.<date>, the
       # name copies before 0.4.1 look for; see linux/deb.sh),
       # which installs over the last one. It tells you about new versions rather than
@@ -327,6 +336,7 @@ jobs:
           path: |
             out/ytm-rs-${{ env.VERSION }}-linux-x86_64.tar.gz
             out/ytm-rs-portable-${{ env.VERSION }}-linux-x86_64.tar.gz
+            out/kdmusic-${{ env.VERSION }}-all-linux-x86_64.tar.gz
             out/ytm-rs_*_amd64.deb
             out/ytm-rs-*.x86_64.rpm
             out/ytm-rs-${{ env.VERSION }}-linux-x86_64.AppImage

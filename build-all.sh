@@ -14,7 +14,9 @@
 set -eu
 cd "$(dirname "$0")"
 
-version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+# Nightly releases set YTM_VERSION to the version they lead up to plus the
+# build number; name the pack after it so the updater finds the right asset.
+version=${YTM_VERSION:-$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)}
 arch=$(uname -m)
 
 cargo build --release --locked
@@ -27,7 +29,7 @@ cp jam-server/target/release/ytm-jam-server "$dir/kdmusic-jam"
 cp kdmusic-start.sh "$dir/start.sh"
 cp kdmusic-install.sh "$dir/install.sh"
 cp assets/kdmusic.png assets/kdmusic-256.png "$dir/"
-cp LICENSE "$dir/"
+cp LICENSE linux/LICENSE-openssl.txt "$dir/"
 
 # The pack's README is KD Music's own (the repo README.md is upstream's).
 cat > "$dir/README.md" <<'EOF'
