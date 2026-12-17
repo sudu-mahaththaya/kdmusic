@@ -21,7 +21,33 @@ icon256=$data/icons/hicolor/256x256/apps/kdmusic.png
 
 refresh() {
     update-desktop-database -q "$data/applications" 2>/dev/null || true
-    gtk-update-icon-cache -q -t "$data/icons/hicolor" 2>/dev/null || true
+    # A user icon theme needs an index.theme or gtk-update-icon-cache refuses
+    # ("No theme index file"), leaving launchers with no icon. Borrow the
+    # system's hicolor index when there is none; write a minimal one if the
+    # system has none either.
+    if [ ! -e "$data/icons/hicolor/index.theme" ]; then
+        if [ -e /usr/share/icons/hicolor/index.theme ]; then
+            ln -s /usr/share/icons/hicolor/index.theme "$data/icons/hicolor/index.theme" 2>/dev/null || true
+        else
+            cat > "$data/icons/hicolor/index.theme" <<'EOF'
+[Icon Theme]
+Name=hicolor
+Comment=Hicolor Icon Theme
+Directories=256x256/apps,512x512/apps
+Inherits=hicolor
+
+[256x256/apps]
+Size=256
+Type=Fixed
+
+[512x512/apps]
+Size=512
+Type=Fixed
+EOF
+        fi
+    fi
+    gtk-update-icon-cache -f -q "$data/icons/hicolor" 2>/dev/null \
+        || gtk-update-icon-cache -q -t "$data/icons/hicolor" 2>/dev/null || true
 }
 
 if [ "$1" = "--uninstall" ]; then
@@ -30,6 +56,9 @@ if [ "$1" = "--uninstall" ]; then
     [ -L "$bin/kdmusic" ] && rm -f "$bin/kdmusic"
     [ -L "$bin/kdmusic-jam" ] && rm -f "$bin/kdmusic-jam"
     refresh
+    # Only the index.theme symlink refresh() may have created for us; after
+    # refresh(), so it does not remake it.
+    [ -L "$data/icons/hicolor/index.theme" ] && rm -f "$data/icons/hicolor/index.theme"
     echo "KD Music is uninstalled. Your profile (sign-ins and settings) is untouched."
     exit 0
 fi
@@ -70,7 +99,7 @@ Exec=$lib/start.sh
 Icon=kdmusic
 Terminal=false
 Categories=AudioVideo;Audio;Player;
-Keywords=youtube;music;player;kd music;
+Keywords=youtube;music;player;kdmusic;
 StartupWMClass=kdmusic
 MimeType=x-scheme-handler/ytm-rs;x-scheme-handler/kdmusic;
 EOF
